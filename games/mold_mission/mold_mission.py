@@ -304,6 +304,9 @@ class AssetPack:
         self.imgs = {}
         self._scaled = {}
         self.folder = folder
+        # pixel-art packs scale with nearest-neighbour so the chunky pixels stay
+        # crisp; the legacy photo-cut pack keeps smoothscale
+        self.nearest = os.path.basename(folder).startswith("pix")
         for name in ASSET_NAMES:
             # base sprite + optional state variants (enemy/boss animations):
             # <name>_run / _hurt / _attack drop in and animate automatically
@@ -398,7 +401,9 @@ class AssetPack:
         key = (name, dw, dh, flip)
         sp = self._scaled.get(key)
         if sp is None:
-            sp = pygame.transform.smoothscale(img, (dw, dh))
+            scaler = pygame.transform.scale if self.nearest \
+                else pygame.transform.smoothscale
+            sp = scaler(img, (dw, dh))
             if flip:
                 sp = pygame.transform.flip(sp, True, False)
             self._scaled[key] = sp
@@ -429,7 +434,9 @@ class AssetPack:
         key = ("C", name, dw, dh, flip)
         sp = self._scaled.get(key)
         if sp is None:
-            sp = pygame.transform.smoothscale(img, (dw, dh))
+            scaler = pygame.transform.scale if self.nearest \
+                else pygame.transform.smoothscale
+            sp = scaler(img, (dw, dh))
             if flip:
                 sp = pygame.transform.flip(sp, True, False)
             self._scaled[key] = sp
@@ -3519,7 +3526,12 @@ class Game:
         self.name_f = pygame.font.SysFont("arialblack,arial", 22, bold=True)
         self.boss_f = pygame.font.SysFont("arialblack,arial", 24, bold=True)
         here = os.path.dirname(os.path.abspath(__file__))
-        self.assets = AssetPack(os.path.join(here, "assets"))
+        # prefer the retro pixel-art pack (Mega Man look); fall back to the
+        # photo-cut pack if the pixel pack hasn't been generated
+        pixdir = os.path.join(here, "pixassets")
+        use_pix = os.path.isdir(pixdir) and os.path.isfile(
+            os.path.join(pixdir, "player_0.png"))
+        self.assets = AssetPack(pixdir if use_pix else os.path.join(here, "assets"))
         # persistent between missions (DesilPower HQ upgrades — Ch 3/4)
         self.armor = 0
         self.battery = 0
