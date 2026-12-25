@@ -11,7 +11,7 @@ Theme: TyGuy is a teal-armoured mold-hunter — his "buster" is a disinfectant
 spray-nozzle and his face wears a respirator mask (you fight spores, after all).
 Run `python3 pixelart.py` to (re)generate games/mold_mission/pixassets/.
 """
-import os, math
+import os, math, colorsys
 import numpy as np
 from PIL import Image
 
@@ -82,6 +82,26 @@ def outline(g, col=OUT_):
     edge[:-1, :-1] |= op[1:, 1:]
     mask = edge & (~op)
     g[mask] = col
+
+
+def _blend(a, b, t):
+    return (int(a[0] * (1 - t) + b[0] * t), int(a[1] * (1 - t) + b[1] * t),
+            int(a[2] * (1 - t) + b[2] * t), 255)
+
+
+def top_rim(g, light=(230, 250, 255, 255), amt=0.45):
+    """SNES top-lighting: brighten the topmost opaque pixel of each column, and
+    add a faint cool ambient-occlusion tint to the very bottom pixel."""
+    h, w = g.shape[:2]
+    for x in range(w):
+        col = np.where(g[:, x, 3] > 0)[0]
+        if len(col) == 0:
+            continue
+        ty = col[0]
+        g[ty, x] = _blend(g[ty, x], light, amt)
+        by = col[-1]
+        if by > ty + 1:
+            g[by, x] = _blend(g[by, x], (20, 28, 46, 255), 0.35)
 
 
 def save(g, name, scale=SCALE):
@@ -264,7 +284,8 @@ def hero_frame(state, f, nframes):
             buster_arm(g, tx + 9, ty + 2, -30 + f * 10)
     else:
         return hero_frame("player", f, nframes)
-    outline(g)
+    top_rim(g, (210, 252, 255, 255), 0.5)         # SNES top-light on the armour
+    outline(g, col=(16, 38, 46, 255))             # dark-teal tinted edge
     return g
 
 
@@ -298,7 +319,25 @@ def rgba(c):
     return c if len(c) == 4 else (c[0], c[1], c[2], 255)
 
 
-def fill_ellipse(g, cx, cy, rw, rh, c):
+def ramp(base, steps=6):
+    """A 16-bit colour ramp from a base: hue-shifts cool in shadow and warm in
+    the highlights, pushes saturation up in shadow — the classic SNES look.
+    Returns steps colours, index 0 = darkest … steps-1 = brightest."""
+    h, s, v = colorsys.rgb_to_hsv(base[0] / 255, base[1] / 255, base[2] / 255)
+    out = []
+    for i in range(steps):
+        t = i / (steps - 1)
+        vv = min(1.0, v * (0.42 + 0.92 * t))
+        ss = max(0.0, min(1.0, s * (1.28 - 0.55 * t)))
+        hh = (h + (0.5 - t) * 0.07) % 1.0          # cool shadows → warm lights
+        r, gg, b = colorsys.hsv_to_rgb(hh, ss, vv)
+        out.append((int(r * 255), int(gg * 255), int(b * 255), 255))
+    return out
+
+
+def fill_ellipse(g, cx, cy, rw, rh, c, dither=0):
+    """dither: 0 solid, 1 only (x+y) even, 2 only (x+y) odd — for stippled
+    tier transitions (SNES gradient dithering)."""
     if rw <= 0 or rh <= 0:
         return
     for y in range(int(cy - rh), int(cy + rh) + 1):
@@ -307,30 +346,45 @@ def fill_ellipse(g, cx, cy, rw, rh, c):
             continue
         half = rw * math.sqrt(max(0.0, 1 - dy * dy))
         for x in range(int(round(cx - half)), int(round(cx + half)) + 1):
+            if dither and ((x + y) & 1) != (dither - 1):
+                continue
             px(g, x, y, c)
 
 
 def shaded_blob(g, cx, cy, rw, rh, cm, flat_bottom=False):
-    """A rounded, volume-shaded mold body: base fill, lower-right core shadow,
-    upper-left highlight, tiny specular."""
-    cl = shade(cm, 1.4); cd = shade(cm, 0.6); cd2 = shade(cm, 0.78)
-    fill_ellipse(g, cx, cy, rw, rh, cm)
+    """A rounded, volume-shaded mold body built from a 6-tone ramp: two shadow
+    tiers (lower-right) with a dithered edge, two highlight tiers (upper-left),
+    a bright specular and a cool bottom contact shadow."""
+    R = ramp(cm, 6)                       # 0 dark … 5 light
+    fill_ellipse(g, cx, cy, rw, rh, R[3])
     if flat_bottom:
-        rect(g, int(cx - rw), int(cy), int(cx + rw), int(cy + rh), cm)
-    # ambient core shadow, lower / right
-    fill_ellipse(g, cx + rw * 0.18, cy + rh * 0.3, rw * 0.72, rh * 0.68, cd2)
-    fill_ellipse(g, cx, cy, rw * 0.9, rh * 0.9, cm)   # re-light the front face
-    # bottom contact shadow
-    for y in range(int(cy + rh * 0.35), int(cy + rh) + 2):
+        rect(g, int(cx - rw), int(cy), int(cx + rw), int(cy + rh), R[3])
+    # shadow tiers, lower-right, with a dithered transition into the mid tone
+    fill_ellipse(g, cx + rw * 0.20, cy + rh * 0.30, rw * 0.78, rh * 0.74, R[2])
+    fill_ellipse(g, cx + rw * 0.22, cy + rh * 0.30, rw * 0.90, rh * 0.86, R[2], dither=1)
+    fill_ellipse(g, cx + rw * 0.30, cy + rh * 0.42, rw * 0.58, rh * 0.56, R[1])
+    # cool bottom contact shadow
+    for y in range(int(cy + rh * 0.45), int(cy + rh) + 2):
         dy = (y - cy) / rh
         if abs(dy) > 1.05:
             continue
         half = rw * math.sqrt(max(0.0, 1 - min(1, dy * dy)))
-        rect(g, int(cx - half), y, int(cx + half), y, cd)
-    # highlight upper-left
-    fill_ellipse(g, cx - rw * 0.34, cy - rh * 0.36, rw * 0.34, rh * 0.3, cl)
-    px(g, int(cx - rw * 0.34), int(cy - rh * 0.4), WHITE)
-    return cl, cd
+        rect(g, int(cx - half), y, int(cx + half), y, R[0])
+    # highlight tiers, upper-left, dithered outer edge
+    fill_ellipse(g, cx - rw * 0.30, cy - rh * 0.32, rw * 0.46, rh * 0.42, R[4], dither=1)
+    fill_ellipse(g, cx - rw * 0.32, cy - rh * 0.34, rw * 0.34, rh * 0.30, R[4])
+    fill_ellipse(g, cx - rw * 0.36, cy - rh * 0.40, rw * 0.18, rh * 0.16, R[5])
+    # specular
+    px(g, int(cx - rw * 0.34), int(cy - rh * 0.42), WHITE)
+    # top rim light: brighten the very top edge of the silhouette
+    for xx in range(int(cx - rw), int(cx + rw) + 1):
+        dx = (xx - cx) / rw
+        if abs(dx) > 0.95:
+            continue
+        ty = int(cy - rh * math.sqrt(max(0.0, 1 - dx * dx)))
+        if g[max(0, min(g.shape[0] - 1, ty)), max(0, min(g.shape[1] - 1, xx)), 3] > 0:
+            px(g, xx, ty, R[4] if abs(dx) > 0.4 else R[5])
+    return R
 
 
 def spots(g, cx, cy, rw, rh, c, seed, n=5):
@@ -534,7 +588,7 @@ def creature(cfg, variant="", f=0):
     if variant == "hurt":
         op = g[:, :, 3] > 0
         g[op] = WHITE
-    outline(g)
+    outline(g, col=shade(ramp(cm, 6)[0], 0.5))   # soft body-tinted dark edge
     return g
 
 
@@ -708,7 +762,7 @@ def gen_bosses():
             disc(g, cx, int(bcy + h * 0.22), 1, WHITE)
             maw(int(bcy + h * 0.38), 6)
 
-        outline(g)
+        outline(g, col=shade(ramp(cm, 6)[0], 0.5))
         save(g, name)
         gh = g.copy(); op = gh[:, :, 3] > 0
         gh[op] = WHITE
@@ -769,7 +823,8 @@ def medic_frame(state):
     px(g, hx + 4, hy + 6, OUT_); px(g, hx + 7, hy + 6, OUT_)
     px(g, hx + 4, hy + 5, VIS); px(g, hx + 7, hy + 5, VIS)
     px(g, hx + 5, hy + 8, SKd); px(g, hx + 6, hy + 8, SKd)
-    outline(g)
+    top_rim(g, (255, 250, 245, 255), 0.4)
+    outline(g, col=(26, 28, 40, 255))
     return g
 
 

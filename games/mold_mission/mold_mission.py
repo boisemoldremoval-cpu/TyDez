@@ -4409,8 +4409,54 @@ class Game:
             self._center(self.mid, "Press Enter — return to DesilPower HQ",
                          pe_y, C_TEAL_LT)
 
+    # Per-mission parallax palette: (far dome, mid pipe, cap edge, glow accent)
+    PARALLAX = {
+        1: ((20, 42, 40), (30, 56, 50), (54, 92, 78), (96, 176, 140)),
+        2: ((18, 38, 52), (28, 52, 66), (64, 116, 146), (120, 196, 228)),
+        3: ((48, 42, 32), (66, 56, 40), (124, 100, 58), (214, 176, 96)),
+        4: ((30, 26, 20), (46, 38, 28), (92, 72, 48), (156, 124, 74)),
+        5: ((28, 28, 48), (42, 42, 66), (92, 92, 150), (150, 150, 226)),
+    }
+
+    def _draw_parallax(self, t):
+        """Two scrolling silhouette layers (distant tanks + mid pipes with lit
+        portholes) that move slower than the camera — SNES depth parallax."""
+        s, cam = self.screen, self.cam
+        far, mid, cap, acc = self.PARALLAX[self.mission]
+        # --- far layer: rounded storage tanks on the horizon (0.22x) ---
+        fA, tA = 0.22, 360
+        sA = int((cam * fA) // tA)
+        for wi in range(sA - 1, sA + WIDTH // tA + 3):
+            bx = int(wi * tA - cam * fA)
+            r = 150 + (wi * 47) % 70
+            pygame.draw.ellipse(s, far, (bx - r, GROUND_Y - 170, 2 * r, 360))
+            pygame.draw.ellipse(s, mid, (bx - r, GROUND_Y - 170, 2 * r, 70))
+        # soft horizon haze for aerial depth
+        haze = pygame.Surface((WIDTH, 60), pygame.SRCALPHA)
+        haze.fill((*mid, 70))
+        s.blit(haze, (0, GROUND_Y - 60))
+        # --- mid layer: industrial ducts / vats with lit portholes (0.42x) ---
+        fB, tB = 0.42, 196
+        sB = int((cam * fB) // tB)
+        for wi in range(sB - 1, sB + WIDTH // tB + 3):
+            bx = int(wi * tB - cam * fB)
+            hh = 150 + (wi * 73) % 150
+            topy = GROUND_Y - hh
+            w = 40 + (wi * 29) % 26
+            pygame.draw.rect(s, mid, (bx, topy, w, GROUND_Y - topy))
+            pygame.draw.rect(s, cap, (bx, topy, w, 7))
+            for by in range(topy + 22, GROUND_Y, 32):     # banding
+                pygame.draw.rect(s, far, (bx, by, w, 4))
+            if wi % 2 == 0:                                 # lit porthole
+                px_, py_ = bx + w // 2, topy + 34
+                pulse = int(40 + 26 * math.sin(t * 2.4 + wi))
+                glow(s, px_, py_, 16, acc, strength=pulse)
+                pygame.draw.circle(s, acc, (px_, py_), 6)
+                pygame.draw.circle(s, cap, (px_, py_), 6, 1)
+
     def _draw_world(self, t):
         s, cam = self.screen, self.cam
+        self._draw_parallax(t)
         # Batch 6 Interactive Objects on the ground: full-bright with a pulsing
         # glow while still usable (press E), dimmed once spent. Drawn behind the
         # platforms/enemies from the real cut art.
