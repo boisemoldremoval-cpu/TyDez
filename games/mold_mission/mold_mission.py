@@ -194,6 +194,10 @@ WEAPONS = {
                   "dmg": 6, "spd": 470},
 }
 WEAPON_ORDER = ["disinfect", "uvcannon", "fogger", "sealant", "grenade"]
+# Mega Man weapon chain: each boss GRANTS a weapon on defeat (Weapon Get), and
+# is itself WEAK to the weapon won from the previous boss (2x damage).
+BOSS_WEAPON = {m: WEAPON_ORDER[m - 1] for m in (1, 2, 3, 4, 5)}
+BOSS_WEAKNESS = {m: WEAPON_ORDER[(m - 2) % len(WEAPON_ORDER)] for m in (1, 2, 3, 4, 5)}
 
 
 def overlap(ax, ay, aw, ah, bx, by, bw, bh):
@@ -2108,14 +2112,29 @@ class Pickup:
         self.got = False
         self.t = random.uniform(0, 6.28)
 
-    def draw(self, s, cam, t):
+    ICON = {"health": "pellet_health", "energy": "pellet_energy",
+            "etank": "etank", "oneup": "oneup"}
+
+    def draw(self, s, cam, t, assets=None):
         sx = self.x - cam
         yy = self.y + math.sin(t * 4 + self.t) * 3
+        icon = self.ICON.get(self.kind)
+        if assets is not None and icon and assets.has(icon):
+            if self.kind in ("etank", "oneup"):
+                glow(s, sx, yy, 16, (250, 230, 120) if self.kind == "oneup"
+                     else (120, 190, 240), 90)
+            assets.blit_fit(s, icon, sx, yy, 28, 28)
+            return
         if self.kind == "health":
             col = (232, 96, 92)
             pygame.draw.circle(s, col, (int(sx - 5), int(yy - 2)), 6)
             pygame.draw.circle(s, col, (int(sx + 5), int(yy - 2)), 6)
             pygame.draw.polygon(s, col, [(sx - 11, yy), (sx + 11, yy), (sx, yy + 12)])
+        elif self.kind == "etank":
+            orrect(s, (sx - 8, yy - 9, 16, 18), (70, 130, 210), radius=3)
+            pygame.draw.rect(s, (230, 240, 255), (int(sx - 4), int(yy - 4), 8, 8))
+        elif self.kind == "oneup":
+            orrect(s, (sx - 8, yy - 7, 16, 12), (60, 180, 180), radius=3)
         else:
             orrect(s, (sx - 8, yy - 9, 16, 18), (110, 180, 240), radius=3)
             pygame.draw.rect(s, (210, 240, 255), (int(sx - 3), int(yy - 12), 6, 4))
@@ -3536,7 +3555,8 @@ class Game:
         self.armor = 0
         self.battery = 0
         self.speed = 0
-        self.bank = 0            # Sample Cassettes banked at HQ
+        self.bank = 0            # Bolts banked at HQ
+        self.owned = set()       # weapons earned across the campaign (Weapon Get)
         self.cursor = 0
         self.mission = 1
         self.unlocked = 1        # highest mission unlocked
@@ -3614,8 +3634,15 @@ class Game:
         self.cam = 0.0
         self.score = 0
         self.spores = 1200
-        self.cassettes = 0
+        self.cassettes = 0       # Bolts collected this mission (bank on win)
         self.cassettes_total = len(self.coins)
+        # Mega Man extras — fresh per mission attempt
+        self.lives = 2           # 1-Ups in hand; death respawns at a checkpoint
+        self.etanks = 0          # stored E-Tanks (auto-used to cheat death)
+        self.respawn_x = 80.0    # last safe ground checkpoint
+        self.weaponget = None    # weapon just won from a boss (Weapon Get banner)
+        self.weaponget_t = 0.0
+        self.player._pit_death = False
         self.boss_intro = 0.0
         # MOLD-E companion drone (CHR_003) trails Ty
         self.molde_x = self.player.x - 44
@@ -3808,10 +3835,12 @@ class Game:
         else:
             self.acid_tick = 0.0
 
-        # fell down a pit — instant death (Mega Man)
+        # fell down a pit — instant death (Mega Man). Flagged so an E-Tank can't
+        # "revive in place" below the screen (that would just fall again).
         if p.y > HEIGHT + 30 and not p.dead:
             p.hp = 0
             p.dead = True
+            p._pit_death = True
             self.snd.play("lose")
 
         # HEPA Vacuum (V2C3): pull enemies in, finish weakened ones, eat spores
@@ -3885,6 +3914,11 @@ class Game:
                 if not sh.dead and not getattr(sh, "from_turret", False) \
                         and self.boss and overlap(*sh.rect(), *self.boss.rect()):
                     dmg = sh.dmg
+                    # Mega Man weakness: the weapon won from the PREVIOUS boss
+                    # tears into this one for double damage
+                    if p.weapon and p.weapon == BOSS_WEAKNESS.get(self.mission):
+                        dmg *= 2
+                        self.parts.spark(sh.x, sh.y, (255, 240, 150), 6, 220)
                     self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
                     if self.boss.weak_open > 0 and overlap(*sh.rect(), *self.boss.weak_rect()):
                         dmg *= 2
@@ -3966,16 +4000,27 @@ class Game:
                 if pk.kind == "health":
                     p.hp = min(p.maxhp, p.hp + HP_PACK)
                     self.snd.play("health")
+                elif pk.kind == "etank":          # stored full-heal reserve
+                    self.etanks = min(4, self.etanks + 1)
+                    self.weapon_msg = "E-TANK ACQUIRED"
+                    self.weapon_msg_t = 2.0
+                    self.snd.play("health")
+                elif pk.kind == "oneup":          # extra life
+                    self.lives += 1
+                    self.weapon_msg = "1-UP!"
+                    self.weapon_msg_t = 2.0
+                    self.snd.play("coin")
                 else:
                     p.energy = min(p.maxenergy, p.energy + ENERGY_CELL)
                     self.snd.play("energy")
         self.pickups = [pk for pk in self.pickups if not pk.got]
 
-        # weapon pick-ups (Batch 4): walk over one to equip it
+        # weapon pick-ups (Batch 4): walk over one to equip it (and keep it)
         for wp in self.weapons:
             if not wp.got and overlap(*wp.rect(), *p.rect()):
                 wp.got = True
                 p.weapon = wp.wid
+                self.owned.add(wp.wid)
                 self.weapon_msg = WEAPONS[wp.wid]["name"]
                 self.weapon_msg_t = 2.2
                 self.snd.play("weapon")
@@ -3986,13 +4031,32 @@ class Game:
         # place a crate, and USE a generator / fusebox / panel / station / etc.
         self._interact(dt, p)
 
+        # checkpoint: remember the last spot Ty stood safely on the MAIN ground
+        # lane (solid, never a pit), so a 1-Up respawn lands him somewhere safe
+        if (not self.boss and p.on_ground and not p.dead
+                and abs((p.y + p.h) - GROUND_Y) < 3 and p.x > self.respawn_x):
+            self.respawn_x = p.x
+
         # a fatal hit on the same frame the boss dies must not flip the win into
         # a loss (or double-bank cassettes) — the win already set STATE_WIN above
         if p.dead and self.state != STATE_WIN:
-            self.state = STATE_OVER
-            self.bank += self.cassettes
-            self.snd.play("lose")
-            self.snd.stop_music()
+            if self.etanks > 0 and not getattr(p, "_pit_death", False):
+                # E-Tank auto-revives him on the spot at full health (classic
+                # Mega Man reserve), except a bottomless-pit fall still costs a life
+                self.etanks -= 1
+                p.dead = False
+                p.hp = p.maxhp
+                p.iframe = max(p.iframe, 1.6)
+                self.weapon_msg = "E-TANK USED"
+                self.weapon_msg_t = 1.6
+                self.snd.play("health")
+            elif self.lives > 0:
+                self._respawn(p)
+            else:
+                self.state = STATE_OVER
+                self.bank += self.cassettes
+                self.snd.play("lose")
+                self.snd.stop_music()
 
         self.boss_intro = max(0.0, self.boss_intro - dt)
         self.parts.update(dt)
@@ -4087,6 +4151,28 @@ class Game:
                     break
         self.interact_msg_t = max(0.0, getattr(self, "interact_msg_t", 0.0) - dt)
 
+    def _respawn(self, p):
+        """Spend a 1-Up: revive Ty at the last safe checkpoint (or the boss
+        arena door if the fight is on) and sweep away the threats around him."""
+        self.lives -= 1
+        rx = (CAM_BOSS + 100) if self.boss else self.respawn_x
+        p.x = float(rx)
+        p.y = float(GROUND_Y - p.h)
+        p.vx = p.vy = 0.0
+        p.hp = p.maxhp
+        p.dead = False
+        p._pit_death = False
+        p.iframe = 2.2
+        p.carrying = None
+        p.dash_t = 0.0
+        p.charging = False
+        p.charge = 0.0
+        self.enemies = [e for e in self.enemies if abs(e.x - rx) > 300]
+        self.shots = [s for s in self.shots if not s.hostile]
+        self.acids = []
+        self.parts.spark(rx, GROUND_Y - p.h / 2, C_TEAL_LT, 16, 240)
+        self.snd.play("health")
+
     def _boss_defeated(self):
         """Shared mission-win bookkeeping (a shot or a melee can land it).
         Idempotent: two bullets landing the kill on the same frame (or a melee
@@ -4104,6 +4190,12 @@ class Game:
         self.bank += self.cassettes + reward
         self.unlocked = max(self.unlocked,
                             min(self.mission + 1, len(MISSIONS)))
+        # Weapon Get — defeating the boss grants its signature weapon (Mega Man)
+        wid = BOSS_WEAPON.get(self.mission)
+        if wid:
+            self.owned.add(wid)
+            self.weaponget = wid
+            self.weaponget_t = 5.0
         self.snd.play("win")
 
     def _maybe_drop(self, e):
@@ -4115,10 +4207,16 @@ class Game:
                                   e.sprite_aspect or 1.0, 0.0, e.h,
                                   1 if e.vx >= 0 else -1])
         r = random.random()
-        if r < 0.22:
+        if r < 0.02:                                   # rare 1-Up
+            self.pickups.append(Pickup(e.x + e.w / 2, e.y, "oneup"))
+        elif r < 0.05:                                 # uncommon E-Tank
+            self.pickups.append(Pickup(e.x + e.w / 2, e.y, "etank"))
+        elif r < 0.25:
             self.pickups.append(Pickup(e.x + e.w / 2, e.y, "health"))
-        elif r < 0.44:
+        elif r < 0.45:
             self.pickups.append(Pickup(e.x + e.w / 2, e.y, "energy"))
+        elif r < 0.70:                                 # bolts — the Mega Man currency
+            self.coins.append(Coin(e.x + e.w / 2, e.y - 6))
 
     def _split(self, e, charged):
         # Corrupt Cyst bursts on death — a radial spatter of toxic spores plus a
@@ -4196,7 +4294,7 @@ class Game:
             self._center(self.small,
                          "Mission Command · Research Lab · Engineering Bay",
                          132, C_DIM)
-            self._center(self.mid, f"Sample Cassettes banked: {self.bank}", 168, C_COIN)
+            self._center(self.mid, f"Bolts banked: {self.bank}", 168, C_COIN)
             mname = MISSIONS[self.mission]["name"]
             for i, label in enumerate(self.HQ_ITEMS):
                 y = 222 + i * 40
@@ -4208,7 +4306,7 @@ class Game:
                           + ("   (◀ ▶ / Enter)" if self.unlocked > 1 else "   (locked)")
                 else:
                     lvl = (0, 0, self.armor, self.battery, self.speed)[i]
-                    txt = f"{label}   Mk{lvl} → {lvl + 1}   [{self.hq_cost(i)} cassettes]"
+                    txt = f"{label}   Mk{lvl} → {lvl + 1}   [{self.hq_cost(i)} bolts]"
                 col = C_TEAL_LT if sel else C_TEXT
                 if sel:
                     pygame.draw.rect(s, (24, 44, 42),
@@ -4265,7 +4363,7 @@ class Game:
                 for i, ln in enumerate([
                         "Clean air returns. Ty is recognized as the Master Remediator.",
                         "Every home, business, and community is restored.",
-                        f"Final score {self.score}  ·  Cassettes banked: {self.bank}"]):
+                        f"Final score {self.score}  ·  Bolts banked: {self.bank}"]):
                     self._center(self.small, ln, HEIGHT // 2 - 8 + i * 24, C_DIM)
                 self._center(self.small,
                              "...a remote sensor detects a faint signal in an "
@@ -4274,12 +4372,24 @@ class Game:
                 m = MISSIONS[self.mission]
                 self._center(self.big, m["name"] + " RESTORED", HEIGHT // 2 - 92, C_TEAL_LT)
                 self._center(self.mid, f"{m['boss']} defeated!", HEIGHT // 2 - 40, C_TEXT)
+                if self.weaponget:
+                    wn = WEAPONS[self.weaponget]["name"]
+                    wc = tuple(WEAPONS[self.weaponget]["color"])
+                    self._center(self.mid, f"★ WEAPON GET!  {wn} ★", HEIGHT // 2 - 10, wc)
+                    if self.assets.has("wpn_" + self.weaponget):
+                        tw = self.mid.size(f"★ WEAPON GET!  {wn} ★")[0]
+                        self.assets.blit_fit(s, "wpn_" + self.weaponget,
+                                             WIDTH // 2 - tw // 2 - 20, HEIGHT // 2 - 10,
+                                             28, 28)
+                    ypos = 18
+                else:
+                    ypos = -8
                 self._center(self.small, f"NEW TOOL UNLOCKED:  {m['reward']}  ·  "
-                             f"+{self.REWARD_CASSETTES[self.mission]} Sample Cassettes  ·  "
-                             "Restoration Badge", HEIGHT // 2 - 8, C_TOXIC)
+                             f"+{self.REWARD_CASSETTES[self.mission]} Bolts  ·  "
+                             "Restoration Badge", HEIGHT // 2 + ypos, C_TOXIC)
                 self._center(self.small,
-                             f"Score {self.score}  ·  Cassettes banked: {self.bank}",
-                             HEIGHT // 2 + 18, C_TEXT)
+                             f"Score {self.score}  ·  Bolts banked: {self.bank}",
+                             HEIGHT // 2 + ypos + 26, C_TEXT)
                 tease = {1: "Dr. Mira: \"These traces link the Sludge King to "
                             "something bigger — Moldius Prime...\"",
                          2: "Commander Ellis: \"The attic is next.\"",
@@ -4406,7 +4516,7 @@ class Game:
         for c in self.coins:
             c.draw(s, cam, self.assets, t)
         for pk in self.pickups:
-            pk.draw(s, cam, t)
+            pk.draw(s, cam, t, self.assets)
         for wp in self.weapons:
             wp.draw(s, cam, self.assets, t)
         for e in self.enemies:
@@ -4497,11 +4607,12 @@ class Game:
         self._t(self.tiny, "ENERGY", (264, 63), C_DIM)
 
         # ---- score / resources (top-right) ----
-        self._panel(WIDTH - 250, 12, 236, 74)
+        self._panel(WIDTH - 250, 12, 236, 96)
         self._t(self.mid, f"SCORE {self.score}", (WIDTH - 240, 16), C_TEXT)
-        self._t(self.tiny, f"SPORE COUNT {self.spores}", (WIDTH - 240, 46), C_TOXIC)
-        self._t(self.tiny, f"CASSETTES {self.cassettes}/{self.cassettes_total}",
-                (WIDTH - 240, 66), C_COIN)
+        self._t(self.tiny, f"SPORE COUNT {self.spores}", (WIDTH - 240, 44), C_TOXIC)
+        self._t(self.tiny, f"BOLTS {self.cassettes}", (WIDTH - 240, 62), C_COIN)
+        self._t(self.tiny, f"LIVES x{self.lives}    E-TANK x{self.etanks}",
+                (WIDTH - 240, 80), C_TEAL_LT)
 
         # ---- objective tracker (top-left, below status) ----
         if self.boss and self.boss_intro <= 0:
@@ -4511,7 +4622,9 @@ class Game:
 
         # ---- weapon chip (bottom-left) ----
         wcol = WEAPONS[p.weapon]["color"] if p.weapon else C_SHOT
-        wlabel = WEAPONS[p.weapon]["name"] if p.weapon else "HEPA BLASTER"
+        wlabel = WEAPONS[p.weapon]["name"] if p.weapon else "MEGA BUSTER"
+        if len(self.owned) > 0 and not p.weapon:
+            wlabel += "  [Q/E to switch]"
         self._panel(14, HEIGHT - 62, 250, 48, border=tuple(wcol))
         pygame.draw.rect(s, (8, 14, 16), (22, HEIGHT - 54, 40, 32), border_radius=5)
         wicon = "wpn_" + p.weapon if p.weapon else None
@@ -4594,11 +4707,26 @@ class Game:
                         elif self.cursor == 4:
                             self.speed += 1
                         self.snd.play("coin")
+        elif self.state == STATE_PLAY:
+            if key in (pygame.K_q, pygame.K_TAB, pygame.K_e):
+                self._cycle_weapon(-1 if key == pygame.K_q else 1)
         elif self.state in (STATE_WIN, STATE_OVER) and key == pygame.K_RETURN:
             if self.state == STATE_WIN:
                 self.mission = self.unlocked   # advance selection to next mission
             self.cursor = 0
             self.state = STATE_HQ
+
+    def _cycle_weapon(self, step=1):
+        """Weapon-select: cycle the base Mega Buster + every weapon owned."""
+        wheel = [None] + [w for w in WEAPON_ORDER if w in self.owned]
+        if len(wheel) <= 1:
+            return
+        i = wheel.index(self.player.weapon) if self.player.weapon in wheel else 0
+        self.player.weapon = wheel[(i + step) % len(wheel)]
+        wid = self.player.weapon
+        self.weapon_msg = WEAPONS[wid]["name"] if wid else "MEGA BUSTER"
+        self.weapon_msg_t = 1.8
+        self.snd.play("weapon")
 
 
 # --------------------------------------------------------------------------- #
