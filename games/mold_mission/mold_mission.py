@@ -178,17 +178,20 @@ STATE_MENU = STATE_HQ  # menu screen is the DesilPower HQ hub
 
 # Pick-up weapons (Batch 4). Ty carries one at a time; each recolours/retunes
 # his shot and swaps his hold/fire sprite (ty_<id> / ty_<id>_fire).
+# Each weapon re-tints and re-tunes Ty's charge-and-release bolt by damage,
+# travel speed and colour (the firing cadence is the charge mechanic itself,
+# shared by every weapon — there is no separate per-weapon rate of fire).
 WEAPONS = {
     "disinfect": {"name": "DISINFECT BLASTER", "color": (150, 224, 255),
-                  "dmg": 3, "spd": 720, "cd": 0.14},
+                  "dmg": 3, "spd": 720},
     "uvcannon":  {"name": "UV PURIFIER CANNON", "color": (196, 120, 255),
-                  "dmg": 5, "spd": 780, "cd": 0.26},
+                  "dmg": 5, "spd": 780},
     "fogger":    {"name": "THERMAL FOGGER", "color": (255, 176, 84),
-                  "dmg": 2, "spd": 560, "cd": 0.08},
+                  "dmg": 2, "spd": 560},
     "sealant":   {"name": "SEALANT APPLICATOR", "color": (120, 236, 180),
-                  "dmg": 4, "spd": 620, "cd": 0.18},
+                  "dmg": 4, "spd": 620},
     "grenade":   {"name": "PURIFICATION GRENADE", "color": (150, 240, 90),
-                  "dmg": 6, "spd": 470, "cd": 0.32},
+                  "dmg": 6, "spd": 470},
 }
 WEAPON_ORDER = ["disinfect", "uvcannon", "fogger", "sealant", "grenade"]
 
@@ -1089,7 +1092,10 @@ class Enemy:
                     self.spore_wind = 0.32         # telegraph before firing
         elif self.kind in ("ventswarm", "cultureswarm"):
             d = player.x - self.x
-            self.x += (1 if d > 0 else -1) * 55 * dt
+            # set vx (not a bare self.x bump) so the walk anim + facing-flip in
+            # draw() engage — these kinds have real _run.png art to show
+            self.vx = (1 if d > 0 else -1) * 55
+            self.x += self.vx * dt
             self.y = self.home_y + math.sin(self.t * 2) * 30
         elif self.kind == "sporehawk":
             d = player.x - self.x
@@ -1108,6 +1114,7 @@ class Enemy:
             self.shoot_t -= dt
             if self.shoot_t <= 0 and abs(player.x - self.x) < 240:
                 self.shoot_t = random.uniform(1.4, 2.4)
+                self.atk_anim = 0.3        # show the drip/attack pose when it spits
                 sh = Shot(self.x + self.w / 2, self.y + self.h, 0, 4, -1, hostile=True)
                 sh.vy = 300
                 shots.append(sh)
@@ -3830,7 +3837,7 @@ class Game:
                     if p.iframe <= 0 and p.dash_t <= 0:
                         self.shake = max(self.shake, 7)
                         self.hitstop = max(self.hitstop, 0.05)
-                    p.hurt(4, self.parts)
+                    p.hurt(sh.dmg, self.parts)   # honor each shot's set damage
                     sh.dead = True
                     self.snd.play("hit")
             else:
@@ -3885,6 +3892,7 @@ class Game:
         self.shots = [s for s in self.shots if not s.dead]
         if self._new_enemies:
             self.enemies.extend(self._new_enemies)
+            self._new_enemies = []
 
         # crouch melee: a short front swing that clears nearby mold (and can
         # chip a boss / crack an open weak point)
@@ -3966,7 +3974,9 @@ class Game:
         # place a crate, and USE a generator / fusebox / panel / station / etc.
         self._interact(dt, p)
 
-        if p.dead:
+        # a fatal hit on the same frame the boss dies must not flip the win into
+        # a loss (or double-bank cassettes) — the win already set STATE_WIN above
+        if p.dead and self.state != STATE_WIN:
             self.state = STATE_OVER
             self.bank += self.cassettes
             self.snd.play("lose")
@@ -4066,7 +4076,11 @@ class Game:
         self.interact_msg_t = max(0.0, getattr(self, "interact_msg_t", 0.0) - dt)
 
     def _boss_defeated(self):
-        """Shared mission-win bookkeeping (a shot or a melee can land it)."""
+        """Shared mission-win bookkeeping (a shot or a melee can land it).
+        Idempotent: two bullets landing the kill on the same frame (or a melee
+        that follows a shot) must not bank the reward twice."""
+        if self.state == STATE_WIN:
+            return
         self.shake = max(self.shake, 18)
         self.hitstop = max(self.hitstop, 0.08)
         self.state = STATE_WIN
@@ -4547,9 +4561,10 @@ class Game:
                 self.cursor = (self.cursor - 1) % len(self.HQ_ITEMS)
             elif key in (pygame.K_DOWN, pygame.K_s):
                 self.cursor = (self.cursor + 1) % len(self.HQ_ITEMS)
-            elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d) \
-                    and self.cursor == 1:
-                self.mission = self.mission % self.unlocked + 1
+            elif key in (pygame.K_LEFT, pygame.K_a) and self.cursor == 1:
+                self.mission = (self.mission - 2) % self.unlocked + 1   # ◀ prev
+            elif key in (pygame.K_RIGHT, pygame.K_d) and self.cursor == 1:
+                self.mission = self.mission % self.unlocked + 1         # ▶ next
             elif key == pygame.K_RETURN:
                 if self.cursor == 0:
                     self.reset()
