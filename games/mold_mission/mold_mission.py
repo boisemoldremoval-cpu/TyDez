@@ -2815,10 +2815,36 @@ class Player:
                         ax = mgx - cam + math.cos(math.radians(a6) + t * 6) * rr
                         ay = mgy + math.sin(math.radians(a6) + t * 6) * rr
                         fcircle(s, ax, ay, 2, (255, 255, 255))
+                # charged-up BODY AURA around Ty (Mega Man X hallmark)
+                if frac >= 0.45:
+                    bcy = y + self.h * 0.5
+                    glow(s, cx, bcy, self.h * (0.5 + 0.22 * pulse), gcol,
+                         int(36 + 54 * frac))
+                    spin = t * 5.0
+                    for a8 in range(0, 360, 45):
+                        rr = self.h * 0.42 + 4 * pulse
+                        ax = cx + math.cos(math.radians(a8) + spin) * rr
+                        ay = bcy + math.sin(math.radians(a8) + spin) * rr * 0.72
+                        fcircle(s, ax, ay, 3 if frac >= 0.85 else 2, (224, 246, 255))
             if self.dash_t > 0:
+                # dash afterimage streak + ground dust (Mega Man X dash)
+                for k in range(1, 4):
+                    gx = cx - self.facing * k * 11
+                    a = max(0, 130 - k * 36)
+                    gh = pygame.Surface((int(self.w * 0.7), int(self.h * 0.92)),
+                                        pygame.SRCALPHA)
+                    gh.fill((*C_SHOT, a))
+                    s.blit(gh, (int(gx - self.w * 0.35), int(y + self.h * 0.06)))
                 for k in range(3):
-                    fcircle(s, cx - self.facing * k * 12, y + self.h / 2,
-                            8 - k * 2, (*C_TEAL_LT, 90))
+                    lyy = y + self.h * (0.28 + 0.2 * k)
+                    pygame.draw.line(s, (*C_TEAL_LT, 150),
+                                     (cx - self.facing * 16, lyy),
+                                     (cx - self.facing * 40, lyy), 2)
+                if self.on_ground:
+                    for _ in range(2):
+                        fcircle(s, cx - self.facing * random.uniform(6, 20),
+                                y + self.h - random.uniform(0, 4),
+                                random.uniform(2, 4), (210, 220, 210, 150))
             if assets.anims.get("player"):
                 # pick an animation sprite by state. Ty uses ONLY his video-sourced
                 # animation CLIPS, chosen by physics state; each is a multi-frame
@@ -3677,6 +3703,7 @@ class Game:
                         WeaponPickup(1780, GROUND_Y - 60, wid2)]
         self.weapon_msg = ""
         self.weapon_msg_t = 0.0
+        self.ready_t = 1.7          # "READY" stage-intro flash (Mega Man style)
         self.shake = 0.0            # screen-shake magnitude (decays)
         self.hitstop = 0.0          # brief freeze on big impacts (juice)
         # non-interactive background props (Batch 6) — set-dressing on the ground
@@ -4042,6 +4069,7 @@ class Game:
                 self.snd.play("weapon")
         self.weapons = [wp for wp in self.weapons if not wp.got]
         self.weapon_msg_t = max(0.0, getattr(self, "weapon_msg_t", 0.0) - dt)
+        self.ready_t = max(0.0, getattr(self, "ready_t", 0.0) - dt)
 
         # supply crates + Batch 6 interactive objects: pick up / carry / throw /
         # place a crate, and USE a generator / fusebox / panel / station / etc.
@@ -4720,90 +4748,88 @@ class Game:
         if fw > 0:
             pygame.draw.rect(s, col, (x + 2, y + 2, fw, h - 4), border_radius=r - 1)
 
+    def _mmx_gauge(self, x, y, frac, color, segs=16, w=13):
+        """A Mega Man X style framed, segmented vertical gauge filled bottom-up.
+        Returns the gauge's total height."""
+        s = self.screen
+        color = tuple(color[:3])
+        seg_h, gap, cap = 3, 1, 13
+        H = cap + segs * (seg_h + gap) + gap
+        pygame.draw.rect(s, (14, 20, 26), (x - 2, y - 2, w + 4, H + 4), border_radius=4)
+        pygame.draw.rect(s, (226, 234, 240), (x - 2, y - 2, w + 4, H + 4),
+                         width=2, border_radius=4)
+        cx = x + w // 2
+        pygame.draw.circle(s, color, (cx, y + cap // 2 + 1), 4)
+        pygame.draw.circle(s, (240, 248, 252), (cx - 1, y + cap // 2), 1)
+        filled = int(round(max(0.0, min(1.0, frac)) * segs))
+        hi = tuple(min(255, int(v * 1.4) + 34) for v in color)
+        lo = tuple(int(v * 0.5) for v in color)
+        for i in range(segs):
+            sy = y + cap + (segs - 1 - i) * (seg_h + gap) + gap
+            if i < filled:
+                pygame.draw.rect(s, color, (x, sy, w, seg_h))
+                pygame.draw.rect(s, hi, (x, sy, w, 1))
+                pygame.draw.rect(s, lo, (x, sy + seg_h - 1, w, 1))
+            else:
+                pygame.draw.rect(s, (30, 36, 42), (x, sy, w, seg_h))
+        return H
+
     def _hud(self):
         s = self.screen
         p = self.player
-        # ---- player status panel (top-left) ----
-        # panel is sized to contain the bars AND their right-hand labels; the
-        # widest label ("HP 140/140" at max armor) ends near x333, so the border
-        # sits past that with a clean margin
-        self._panel(14, 12, 332, 74)
-        # portrait
-        pygame.draw.rect(s, (8, 14, 16), (22, 20, 58, 58), border_radius=6)
-        if self.assets.anims.get("player"):
-            # HUD portrait from Ty's video idle clip (not a single-frame image)
-            self.assets.blit_fit(s, self.assets.anims["player"][0], 51, 49, 54, 54)
-        pygame.draw.rect(s, (74, 150, 120), (22, 20, 58, 58), width=2, border_radius=6)
-        self._t(self.name_f, "TY", (90, 18), C_TEXT)
-        # HP + energy bars
-        self._bar(90, 44, 168, 15, p.hp / p.maxhp, C_HP)
-        self._t(self.tiny, f"HP {int(p.hp)}/{int(p.maxhp)}", (264, 45), C_DIM)
-        self._bar(90, 63, 168, 12, p.energy / p.maxenergy, (96, 172, 240))
-        self._t(self.tiny, "ENERGY", (264, 63), C_DIM)
-
-        # ---- score / resources (top-right) ----
-        self._panel(WIDTH - 250, 12, 236, 96)
-        self._t(self.mid, f"SCORE {self.score}", (WIDTH - 240, 16), C_TEXT)
-        self._t(self.tiny, f"SPORE COUNT {self.spores}", (WIDTH - 240, 44), C_TOXIC)
-        self._t(self.tiny, f"BOLTS {self.cassettes}", (WIDTH - 240, 62), C_COIN)
-        self._t(self.tiny, f"LIVES x{self.lives}    E-TANK x{self.etanks}",
-                (WIDTH - 240, 80), C_TEAL_LT)
-
-        # ---- objective tracker (top-left, below status) ----
-        if self.boss and self.boss_intro <= 0:
-            self._panel(14, 94, 214, 46, border=(150, 90, 88))
-            self._t(self.tiny, "OBJECTIVE", (24, 100), (232, 140, 100))
-            self._t(self.small, f"Defeat {self.boss.NAME.title()}", (24, 116), C_TEXT)
-
-        # ---- weapon chip (bottom-left) ----
-        wcol = WEAPONS[p.weapon]["color"] if p.weapon else C_SHOT
+        # ---- MMX vertical gauges (top-left): life + weapon/energy ----
+        gx, gy = 20, 20
+        hp_h = self._mmx_gauge(gx, gy, p.hp / p.maxhp, C_HP)
+        wcol = tuple(WEAPONS[p.weapon]["color"]) if p.weapon else (96, 172, 240)
+        self._mmx_gauge(gx + 22, gy, p.energy / p.maxenergy, wcol)
+        # weapon name + charge meter beside the gauges
         wlabel = WEAPONS[p.weapon]["name"] if p.weapon else "MEGA BUSTER"
-        if len(self.owned) > 0 and not p.weapon:
-            wlabel += "  [Q/E to switch]"
-        self._panel(14, HEIGHT - 62, 250, 48, border=tuple(wcol))
-        pygame.draw.rect(s, (8, 14, 16), (22, HEIGHT - 54, 40, 32), border_radius=5)
-        wicon = "wpn_" + p.weapon if p.weapon else None
-        if wicon and self.assets.has(wicon):
-            self.assets.blit_fit(s, wicon, 42, HEIGHT - 38, 36, 28)
-        else:
-            fcircle(s, 42, HEIGHT - 38, 9, wcol)
-        self._t(self.small, wlabel, (70, HEIGHT - 52), wcol)
-        # charge meter under the name
-        ch = min(1.0, p.charge / 0.9) if p.charging else 0
-        self._bar(70, HEIGHT - 30, 180, 9, ch, wcol, r=4)
+        self._t(self.small, wlabel, (gx + 50, gy + 2), wcol)
+        if len(self.owned) > 0:
+            self._t(self.tiny, "Q / E  switch weapon", (gx + 50, gy + 22), C_DIM)
+        ch = min(1.0, p.charge / 0.9) if p.charging else 0.0
+        if ch > 0:
+            self._bar(gx + 50, gy + 40, 128, 8, ch, C_CHARGE, r=4)
+        # lives + E-Tanks under the gauges, with a tiny TY face
+        ly = gy + hp_h + 6
+        if self.assets.anims.get("player"):
+            self.assets.blit_fit(s, self.assets.anims["player"][0], gx + 7, ly + 9, 18, 18)
+        self._t(self.small, f"x{self.lives}", (gx + 20, ly + 2), C_TEXT)
+        for i in range(self.etanks):
+            ex = gx + 48 + i * 11
+            pygame.draw.rect(s, (70, 150, 230), (ex, ly + 2, 8, 13), border_radius=2)
+            pygame.draw.rect(s, (200, 230, 255), (ex, ly + 2, 8, 3))
+        # ---- score / bolts (top-right, slim) ----
+        self._t(self.mid, f"{self.score}", (WIDTH - 164, 14), C_TEXT)
+        pygame.draw.circle(s, C_COIN, (WIDTH - 158, 48), 6)
+        pygame.draw.circle(s, (120, 90, 20), (WIDTH - 158, 48), 6, 1)
+        self._t(self.tiny, f"x{self.cassettes}", (WIDTH - 146, 42), C_COIN)
 
-        # ---- weapon pick-up toast ----
-        if self.weapon_msg_t > 0:
-            self._center(self.mid, "EQUIPPED: " + self.weapon_msg, 150, C_TEAL_LT)
-        # ---- console / interact toast ----
-        if getattr(self, "interact_msg_t", 0.0) > 0:
-            self._center(self.mid, self.interact_msg, 178, (150, 220, 160))
-
-        # ---- boss health bar (bottom-center) ----
+        # ---- boss gauge (right side, MMX vertical) ----
         if self.boss:
             ph = self.boss.phase()
             pcol = {1: (232, 96, 92), 2: (240, 168, 72),
                     3: (206, 96, 208)}.get(ph, (206, 96, 208))
-            bw, bh = 470, 66
-            bx = WIDTH // 2 - bw // 2
-            by = HEIGHT - 78
-            self._panel(bx, by, bw, bh, fill=(10, 16, 18, 220),
-                        border=(60, 74, 78), r=9)
-            self._t(self.boss_f, self.boss.NAME, (bx + 16, by + 8), pcol)
-            self._t(self.small, "(Phase %d)" % ph,
-                    (bx + 22 + self.boss_f.size(self.boss.NAME)[0], by + 14), C_DIM)
-            frac = max(0, self.boss.hp / self.boss.maxhp)
-            self._bar(bx + 16, by + 38, bw - 32, 18, frac, pcol, r=6)
-            hp_txt = f"{int(self.boss.hp)} / {int(self.boss.maxhp)} HP"
-            g = self.tiny.render(hp_txt, True, C_TEXT)
-            s.blit(g, (bx + bw - 18 - g.get_width(), by + 40))
+            bgx, bgy = WIDTH - 34, 72
+            bh = self._mmx_gauge(bgx, bgy, max(0, self.boss.hp / self.boss.maxhp), pcol)
+            nm = self.boss_f.render(self.boss.NAME, True, pcol)
+            s.blit(nm, (WIDTH - 18 - nm.get_width(), bgy + bh + 6))
             if self.boss.weak_open > 0:
                 hint = {1: "WEAK POINT OPEN — hit the chest valve!",
                         2: "WEAK POINT OPEN — dash behind and hit the regulator!",
                         3: "WEAK POINT OPEN — hit the Queen's exposed core!",
                         4: "WEAK POINT OPEN — hit the exposed segment core!",
                         5: "PURIFICATION NODE EXPOSED — hit the core!"}[self.mission]
-                self._center(self.small, hint, by - 22, C_TEAL_LT)
+                self._center(self.small, hint, HEIGHT - 42, C_TEAL_LT)
+
+        # ---- toasts ----
+        if self.weapon_msg_t > 0:
+            self._center(self.mid, "EQUIPPED: " + self.weapon_msg, 150, C_TEAL_LT)
+        if getattr(self, "interact_msg_t", 0.0) > 0:
+            self._center(self.mid, self.interact_msg, 178, (150, 220, 160))
+        # ---- READY stage intro (blinks, Mega Man style) ----
+        if getattr(self, "ready_t", 0.0) > 0 and int(self.ready_t * 6) % 2 == 0:
+            self._center(self.boss_f, "READY", HEIGHT // 2 - 16, C_TEXT)
 
     def _t(self, font, msg, pos, col):
         self.screen.blit(font.render(msg, True, col), pos)
