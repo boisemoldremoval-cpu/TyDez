@@ -4603,6 +4603,24 @@ class Game:
                 pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
                 pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + 12), 1)
                 pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + ih - 8), 1)
+        # creeping mold growth along the lip — every platform in every stage,
+        # so the whole world reads as overrun by mold (the game's theme). Stable
+        # in world space; deterministic per clump so it doesn't crawl/flicker.
+        mold, moldhi = (70, 116, 54), (128, 178, 92)
+        toxic = (150, 210, 96)
+        for gx in range(-(wx % 58), iw, 58):
+            bx = ix + gx
+            seed = (int(sx + self.cam) + gx) & 7
+            # a low tuft of mold clinging to the top lip
+            pygame.draw.circle(s, mold, (bx, iy + 4), 3)
+            pygame.draw.circle(s, mold, (bx + 4, iy + 3), 2)
+            pygame.draw.circle(s, moldhi, (bx - 1, iy + 2), 1)
+            if seed % 2 == 0:                 # some tufts sprout a toxic spore cap
+                pygame.draw.circle(s, toxic, (bx + 2, iy), 1)
+            if seed % 3 == 0 and ih > 20:     # an occasional drip down the face
+                dy = iy + 7 + seed
+                pygame.draw.line(s, mold, (bx + 7, dy), (bx + 7, dy + 5), 1)
+                pygame.draw.circle(s, mold, (bx + 7, dy + 5), 1)
 
     def _atmos_overlay(self):
         """Cached vignette: darkens the screen edges for depth/focus."""
