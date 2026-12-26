@@ -104,6 +104,32 @@ def outline(g, col=OUT_, width=1.35):
     g[cur & (~op)] = col
 
 
+def relight(g, strength=0.22, gloss=0.34):
+    """Modern directional relight (Mega Man 11): a soft key-light gradient from
+    the upper-left plus a diagonal gloss sweep, applied over the flat cel fills
+    so masses read as smoothly-shaded rounded forms instead of stepped tiers.
+    Position-based (not silhouette-based) so lighting stays stable frame to
+    frame. Leaves the dark outline and transparent pixels untouched."""
+    H, W = g.shape[:2]
+    rgb = g[:, :, :3].astype(np.int32)
+    op = g[:, :, 3] > 0
+    is_outline = (np.abs(rgb[:, :, 0] - OUT_[0]) < 14) & \
+                 (np.abs(rgb[:, :, 1] - OUT_[1]) < 14) & \
+                 (np.abs(rgb[:, :, 2] - OUT_[2]) < 14)
+    apply = op & ~is_outline
+    if not apply.any():
+        return
+    Y = (np.arange(H)[:, None] / max(1, H - 1)).astype(np.float32)
+    X = (np.arange(W)[None, :] / max(1, W - 1)).astype(np.float32)
+    lit = 1.0 - (0.45 * Y + 0.55 * X)                 # bright upper-left
+    factor = 1.0 + strength * (lit - 0.5) * 2.0
+    band = np.exp(-((X + Y - 0.70) ** 2) / (2 * 0.15 ** 2))   # gloss sweep
+    factor = factor + gloss * band
+    out = rgb.astype(np.float32) * factor[:, :, None]
+    np.clip(out, 0, 255, out=out)
+    g[:, :, :3][apply] = out.astype(np.uint8)[apply]
+
+
 def _blend(a, b, t):
     return (int(a[0] * (1 - t) + b[0] * t), int(a[1] * (1 - t) + b[1] * t),
             int(a[2] * (1 - t) + b[2] * t), 255)
@@ -138,6 +164,8 @@ def save(g, name, scale=SCALE):
     # with a smooth box filter so edges/curves anti-alias (the rendered,
     # cel-shaded Mega Man 11 look rather than hard pixels).
     from PIL import ImageEnhance
+    # smooth directional relight: flat cel fills -> gradient-shaded forms
+    relight(g)
     out_w = g.shape[1] // SS * scale
     out_h = g.shape[0] // SS * scale
     img = Image.fromarray(g, "RGBA")
@@ -147,8 +175,8 @@ def save(g, name, scale=SCALE):
     # disturbing the alpha edge
     r, gg, b, al = img.split()
     rgb = Image.merge("RGB", (r, gg, b))
-    rgb = ImageEnhance.Color(rgb).enhance(1.16)
-    rgb = ImageEnhance.Contrast(rgb).enhance(1.07)
+    rgb = ImageEnhance.Color(rgb).enhance(1.15)
+    rgb = ImageEnhance.Contrast(rgb).enhance(1.04)
     r, gg, b = rgb.split()
     img = Image.merge("RGBA", (r, gg, b, al))
     img.save(os.path.join(OUT, name + ".png"))
