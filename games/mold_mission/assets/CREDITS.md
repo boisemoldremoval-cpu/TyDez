@@ -9,3 +9,15 @@
   hurt / death-splat) via the shared animated-enemy framework.
 
 All other character, boss and environment art in assets/ is the project's own.
+
+## Oozeling enemy (oozeling_*.png)
+- "Pixel art animated Slime" by rvros — https://opengameart.org/content/pixel-art-animated-slime
+- License: CC0 1.0. Walk cycle from the slime animation frames.
+
+## Sporepod enemy (sporepod_*.png)
+- "Jumping Blob" — https://opengameart.org/content/jumping-blob
+- License: CC0 1.0. Idle + crouch-hop cycle from the blob frames.
+
+## Horrorslug enemy (horrorslug_*.png)
+- "Horror Slime" — https://opengameart.org/content/horror-slime
+- License: CC0 1.0. 8-frame crawl cycle sliced from the 64x32 sheet.

@@ -639,7 +639,8 @@ ENEMY_ASSET = {
     "sporedrifter": "sporedrifter", "toxicslime": "toxicslime",
     "fungusbrute": "fungusbrute", "sporeturret": "sporeturret",
     "corruptcyst": "corruptcyst",
-    "shroomling": "shroomling",
+    "shroomling": "shroomling", "oozeling": "oozeling",
+    "sporepod": "sporepod", "horrorslug": "horrorslug",
 }
 
 # ---- Animated-character framework -----------------------------------------
@@ -672,6 +673,14 @@ ANIMATED_CFG = {
     # so dropping it into a stage never affects --selftest winnability.
     "shroomling": dict(w=30, h=30, hp=3, dmg=4, walk=66, run=104, far=300,
                        hop_v=0, hop_cd=(2.0, 4.0), atk=None),
+    # More CC0 repository creatures (OpenGameArt, all CC0 — see assets/CREDITS.md),
+    # each a fully-animated grounded walker on the shared machinery:
+    "oozeling": dict(w=32, h=26, hp=3, dmg=4, walk=72, run=112, far=300,
+                     hop_v=0, hop_cd=(2.0, 4.0), atk=None),       # blue slime
+    "sporepod": dict(w=30, h=28, hp=2, dmg=3, walk=92, run=132, far=320,
+                     hop_v=0, hop_cd=(2.0, 4.0), atk=None),       # bouncing blob
+    "horrorslug": dict(w=54, h=26, hp=7, dmg=5, walk=44, run=72, far=340,
+                       hop_v=0, hop_cd=(2.0, 4.0), atk=None),     # big slug tank
 }
 ANIMATED_ENEMIES = tuple(ANIMATED_CFG)
 
@@ -3393,6 +3402,8 @@ def build_level(mission=1):
             Enemy("ventswarm", 1780, 280),
             Enemy("steammite", 2050, GROUND_Y - 22),
             Enemy("moldbat2", 2300, 240),
+            Enemy("oozeling", 880, GROUND_Y - 26),
+            Enemy("sporepod", 1680, GROUND_Y - 28),
         ]
         hazards += [Hazard(x, GROUND_Y, "steam") for x in (640, 1150, 1650, 2150)]
     elif mission == 3:  # Level 3 — Attic: rafters, air-current updrafts
@@ -3410,6 +3421,8 @@ def build_level(mission=1):
             Enemy("creeper", 1850, GROUND_Y - 28),
             Enemy("roofleech", 2100, 120),
             Enemy("moldmite", 2300, GROUND_Y - 18), Enemy("moldmite", 2324, GROUND_Y - 18),
+            Enemy("horrorslug", 1150, GROUND_Y - 26),
+            Enemy("oozeling", 1700, GROUND_Y - 26),
         ]
         hazards += [Hazard(x, GROUND_Y, "updraft", h=260) for x in (700, 1250, 1750, 2250)]
     elif mission == 4:  # Level 4 — Crawlspace: piers/beams, standing water
@@ -3427,6 +3440,8 @@ def build_level(mission=1):
             Enemy("pipeparasite", 1950, GROUND_Y - 120),
             Enemy("mudstalker", 2180, GROUND_Y - 30),
             Enemy("gaspod", 2360, GROUND_Y - 40),
+            Enemy("sporepod", 850, GROUND_Y - 28),
+            Enemy("oozeling", 1550, GROUND_Y - 26),
         ]
         hazards += [Hazard(x, GROUND_Y, "water", h=30) for x in (560, 1080, 1600, 2100)]
     else:  # Level 5 — Research Facility: elite roster, lab platforms
@@ -3444,6 +3459,8 @@ def build_level(mission=1):
             Enemy("ventstalker", 1950, 210),
             Enemy("cultureswarm", 2180, 300),
             Enemy("reactorspore", 2360, GROUND_Y - 44),
+            Enemy("horrorslug", 1300, GROUND_Y - 26),
+            Enemy("sporepod", 2050, GROUND_Y - 28),
         ]
     # Micro Mold — a common swarm enemy scattered across every level (weak alone,
     # dangerous in numbers). Spawn small clusters on clear ground away from the
