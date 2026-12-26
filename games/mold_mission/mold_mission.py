@@ -499,16 +499,51 @@ class AssetPack:
         sc = draw_h / (ref_h or ah)
         dw = max(1, int(aw * sc / squash))
         dh = max(1, int(ah * sc * squash))
+        cache = self.__dict__.setdefault("_charpolish", {})
         key = ("C", name, dw, dh, flip)
-        sp = self._scaled.get(key)
-        if sp is None:
+        entry = cache.get(key)
+        if entry is None:
             scaler = pygame.transform.scale if self.nearest \
                 else pygame.transform.smoothscale
-            sp = scaler(img, (dw, dh))
+            base = scaler(img, (dw, dh))
             if flip:
-                sp = pygame.transform.flip(sp, True, False)
-            self._scaled[key] = sp
-        s.blit(sp, (int(feet_x - dw / 2), int(feet_y - dh)))
+                base = pygame.transform.flip(base, True, False)
+            # FORM SHADING: multiply a top->bottom light->dark gradient over the
+            # sprite so a flat cartoon figure reads with rounded volume. Alpha
+            # stays 255 in the gradient so the sprite's own silhouette is kept.
+            grad = pygame.Surface((dw, dh), pygame.SRCALPHA)
+            for yy in range(dh):
+                f = yy / max(1, dh - 1)
+                v = int(255 - 86 * (f ** 1.25))
+                pygame.draw.line(grad, (v, v, v, 255), (0, yy), (dw, yy))
+            shaded = base.copy()
+            shaded.blit(grad, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            # a soft top rim-light so the crown catches the scene light
+            rim = pygame.Surface((dw, dh), pygame.SRCALPHA)
+            pygame.draw.line(rim, (255, 255, 255, 60), (0, 0), (dw, 0))
+            if dh > 3:
+                pygame.draw.line(rim, (255, 255, 255, 30), (0, 1), (dw, 1))
+            shaded.blit(rim, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+            # STICKER OUTLINE: a dark silhouette drawn behind at offsets lifts the
+            # figure cleanly off the background (depth + polish for flat art).
+            ow = max(2, int(round(dh / 46)))
+            mask = pygame.mask.from_surface(shaded)
+            outline = mask.to_surface(setcolor=(16, 20, 12, 240),
+                                      unsetcolor=(0, 0, 0, 0))
+            # GROUND / CONTACT SHADOW ellipse at the feet
+            shw = max(8, int(dw * 0.72)); shh = max(3, int(shw * 0.30))
+            fsh = pygame.Surface((shw, shh), pygame.SRCALPHA)
+            pygame.draw.ellipse(fsh, (0, 0, 0, 85), (0, 0, shw, shh))
+            entry = (shaded, outline, fsh, ow)
+            cache[key] = entry
+        shaded, outline, fsh, ow = entry
+        bx, by = int(feet_x - dw / 2), int(feet_y - dh)
+        s.blit(fsh, (int(feet_x - fsh.get_width() / 2),
+                     int(feet_y - fsh.get_height() * 0.62)))
+        for ox, oy in ((-ow, 0), (ow, 0), (0, -ow), (0, ow),
+                       (-ow, -ow), (ow, -ow), (-ow, ow), (ow, ow)):
+            s.blit(outline, (bx + ox, by + oy))
+        s.blit(shaded, (bx, by))
 
 
 # --------------------------------------------------------------------------- #
@@ -4798,71 +4833,51 @@ class Game:
             cache[key] = g
         return cache[key]
 
+    def _tiles(self, mission):
+        """Cached, screen-scaled Kenney ground tiles (top cap + body) per stage."""
+        cache = self.__dict__.setdefault("_tilecache", {})
+        if mission not in cache:
+            TS = 36
+            top = body = None
+            for folder in self.assets.folders:
+                tp = os.path.join(folder, "tile%d_top.png" % mission)
+                bp = os.path.join(folder, "tile%d_body.png" % mission)
+                if os.path.exists(tp) and os.path.exists(bp):
+                    top = pygame.transform.smoothscale(
+                        pygame.image.load(tp).convert_alpha(), (TS, TS))
+                    body = pygame.transform.smoothscale(
+                        pygame.image.load(bp).convert_alpha(), (TS, TS))
+                    break
+            cache[mission] = (top, body, TS)
+        return cache[mission]
+
     def _draw_tile(self, sx, y, w, h, mission):
-        """A textured, beveled, themed terrain tile (platform or ground)."""
+        """Terrain tile laid from Kenney ground art (grass/stone/dirt), themed
+        per mission; a grass-cap row on top, body tiles below, world-stable."""
         s = self.screen
-        th = TERRAIN[mission]
         ix, iy, iw, ih = int(sx), int(y), int(w), int(h)
         if ix + iw < 0 or ix > WIDTH:
             return
-        surf, surfhi = th["surf"], tuple(th["surfhi"])
-        dk = tuple(int(c * 0.6) for c in th["bot"])
-        # body gradient
-        s.blit(pygame.transform.scale(self._terrain_grad(mission, ih), (iw, ih)),
-               (ix, iy))
-        # top surface band + highlight
-        pygame.draw.rect(s, surf, (ix, iy, iw, 6))
-        pygame.draw.rect(s, surfhi, (ix, iy, iw, 2))
-        pygame.draw.rect(s, dk, (ix, iy + 6, iw, 1))              # seam
-        # edge bevels (lighter left, darker right) + bottom shadow lip
-        pygame.draw.rect(s, surfhi, (ix, iy, 2, ih))
-        pygame.draw.rect(s, dk, (ix + iw - 2, iy + 2, 2, ih - 2))
-        pygame.draw.rect(s, dk, (ix, iy + ih - 3, iw, 3))
-        # repeating surface detail, stable in world space
+        top, body, TS = self._tiles(mission)
+        if top is None:                       # fallback: solid themed band
+            pygame.draw.rect(s, TERRAIN[mission]["surf"], (ix, iy, iw, ih))
+            pygame.draw.rect(s, tuple(TERRAIN[mission]["surfhi"]), (ix, iy, iw, 3))
+            return
+        clip = s.get_clip()
+        s.set_clip(pygame.Rect(ix, iy, iw, ih))
         wx = int(sx + self.cam)
-        d = th["detail"]
-        if d == "moss":                       # hanging moss tufts
-            for gx in range(-(wx % 46), iw, 46):
-                bx = ix + gx
-                pygame.draw.rect(s, surf, (bx, iy + 6, 5, 4))
-                pygame.draw.rect(s, dk, (bx + 2, iy + 10, 1, 3))
-        elif d == "tile":                     # grout grid
-            for gx in range(-(wx % 34), iw, 34):
-                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
-            if ih > 26:
-                pygame.draw.line(s, dk, (ix, iy + ih // 2), (ix + iw, iy + ih // 2))
-        elif d == "plank":                    # vertical plank seams + nails
-            for gx in range(-(wx % 42), iw, 42):
-                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
-                pygame.draw.rect(s, surfhi, (ix + gx + 3, iy + 10, 1, 1))
-        elif d == "mud":                      # scattered pebbles
-            for i, gx in enumerate(range(-(wx % 38), iw, 38)):
-                oy = iy + 12 + (i * 7) % max(1, ih - 16)
-                pygame.draw.circle(s, dk, (ix + gx + 6, oy), 2)
-                pygame.draw.circle(s, th["surf"], (ix + gx + 16, oy + 4), 1)
-        elif d == "panel":                    # metal panel seams + rivets
-            for gx in range(-(wx % 50), iw, 50):
-                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
-                pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + 12), 1)
-                pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + ih - 8), 1)
-        # creeping mold growth along the lip — every platform in every stage,
-        # so the whole world reads as overrun by mold (the game's theme). Stable
-        # in world space; deterministic per clump so it doesn't crawl/flicker.
-        mold, moldhi = (70, 116, 54), (128, 178, 92)
-        toxic = (150, 210, 96)
-        for gx in range(-(wx % 58), iw, 58):
-            bx = ix + gx
-            seed = (int(sx + self.cam) + gx) & 7
-            # a low tuft of mold clinging to the top lip
-            pygame.draw.circle(s, mold, (bx, iy + 4), 3)
-            pygame.draw.circle(s, mold, (bx + 4, iy + 3), 2)
-            pygame.draw.circle(s, moldhi, (bx - 1, iy + 2), 1)
-            if seed % 2 == 0:                 # some tufts sprout a toxic spore cap
-                pygame.draw.circle(s, toxic, (bx + 2, iy), 1)
-            if seed % 3 == 0 and ih > 20:     # an occasional drip down the face
-                dy = iy + 7 + seed
-                pygame.draw.line(s, mold, (bx + 7, dy), (bx + 7, dy + 5), 1)
-                pygame.draw.circle(s, mold, (bx + 7, dy + 5), 1)
+        x0 = ix - (wx % TS)
+        for bx in range(x0, ix + iw, TS):
+            s.blit(top, (bx, iy))
+            yy = iy + TS
+            while yy < iy + ih:
+                s.blit(body, (bx, yy))
+                yy += TS
+        s.set_clip(clip)
+        # soft contact shadow under the lip so platforms read with depth
+        sh = pygame.Surface((iw, 4), pygame.SRCALPHA)
+        sh.fill((0, 0, 0, 70))
+        s.blit(sh, (ix, iy + ih - 4))
 
     def _atmos_overlay(self):
         """Cached vignette: darkens the screen edges for depth/focus."""
