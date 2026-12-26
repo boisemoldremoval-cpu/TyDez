@@ -223,6 +223,11 @@ def overlap(ax, ay, aw, ah, bx, by, bw, bh):
 # --------------------------------------------------------------------------- #
 # Draw helpers
 # --------------------------------------------------------------------------- #
+def _lighten(color, amt):
+    """Blend a colour toward white by amt (0..1) — glossy specular tint."""
+    return tuple(min(255, int(c + (255 - c) * amt)) for c in color[:3])
+
+
 def fcircle(s, cx, cy, r, color):
     cx, cy, r = int(cx), int(cy), int(r)
     if r < 1:
@@ -320,36 +325,51 @@ def split_asset(path, parts=2, dest_dirs=None):
 
 
 class AssetPack:
-    def __init__(self, folder):
+    def __init__(self, folders):
+        """Load art from one or more folders, PRIMARY FIRST. When the same
+        sprite/animation exists in more than one folder the earlier folder wins
+        — so real hand-drawn art in assets/ is used wherever it exists and the
+        generated pixel pack only fills the gaps (other enemies, bosses, pickups
+        and HUD icons the real pack does not include)."""
+        if isinstance(folders, str):
+            folders = [folders]
+        self.folders = folders
         self.imgs = {}
         self._scaled = {}
-        self.folder = folder
-        # The art is rendered in a smooth, anti-aliased modern style (Mega Man
-        # 11), so it scales with smoothscale to keep edges clean, not blocky.
+        # Displayed with smoothscale (clean edges) rather than blocky nearest —
+        # the real art is high-res and the generated pack is a smooth style.
         self.nearest = False
-        for name in ASSET_NAMES:
-            # base sprite + optional state variants (enemy/boss animations):
-            # <name>_run / _hurt / _attack drop in and animate automatically
-            for key in (name, name + "_run", name + "_hurt", name + "_attack"):
-                surf = self._load(key)
-                if surf is not None:
-                    self.imgs[key] = surf
+        for folder in folders:
+            for name in ASSET_NAMES:
+                # base sprite + optional state variants (enemy/boss animations):
+                # <name>_run / _hurt / _attack drop in and animate automatically
+                for key in (name, name + "_run", name + "_hurt", name + "_attack"):
+                    if key in self.imgs:               # primary folder wins
+                        continue
+                    surf = self._load(key, folder)
+                    if surf is not None:
+                        self.imgs[key] = surf
         # multi-frame player animations: player_<state>_0.png .. _N.png become a
         # frame SEQUENCE (self.anims[state] -> [keys]) so the draw can cycle them
         self.anims = {}
-        for p in sorted(glob.glob(os.path.join(folder, "player_*.png"))):
-            key = os.path.basename(p)[:-4]
-            mo = re.match(r"(player(?:_[a-z_]+)?)_(\d+)$", key)
-            if not mo:
-                continue
-            try:
-                surf = pygame.image.load(p).convert_alpha()
-            except Exception:
-                continue
-            self.imgs[key] = surf
-            self.anims.setdefault(mo.group(1), []).append((int(mo.group(2)), key))
-        for k in self.anims:
-            self.anims[k] = [key for _, key in sorted(self.anims[k])]
+        for folder in folders:
+            found = {}
+            for p in sorted(glob.glob(os.path.join(folder, "player_*.png"))):
+                key = os.path.basename(p)[:-4]
+                mo = re.match(r"(player(?:_[a-z_]+)?)_(\d+)$", key)
+                if not mo:
+                    continue
+                state = mo.group(1)
+                if state in self.anims:           # owned by a higher-priority folder
+                    continue
+                try:
+                    surf = pygame.image.load(p).convert_alpha()
+                except Exception:
+                    continue
+                self.imgs[key] = surf
+                found.setdefault(state, []).append((int(mo.group(2)), key))
+            for state, frames in found.items():
+                self.anims[state] = [k for _, k in sorted(frames)]
         # one shared reference height for ALL of Ty's clips (his idle canvas),
         # so blit_char scales every animation by a single constant factor and he
         # never pops bigger/smaller between states (see blit_char ref_h).
@@ -365,43 +385,46 @@ class AssetPack:
         # on-screen size across every state (see enemy_ref / Enemy.draw).
         self.enemy_ref = {}
         for kind in ANIMATED_ENEMIES + ALLY_ANIM:
-            for p in sorted(glob.glob(os.path.join(folder, kind + "_*.png"))):
-                key = os.path.basename(p)[:-4]
-                mo = re.match(rf"({kind}(?:_[a-z]+)*)_(\d+)$", key)
-                if not mo:
-                    continue
-                try:
-                    surf = pygame.image.load(p).convert_alpha()
-                except Exception:
-                    continue
-                self.imgs[key] = surf
-                self.anims.setdefault(mo.group(1), []).append(
-                    (int(mo.group(2)), key))
-            # also fold in the plain idle frames saved as <kind>_0.png (they match
-            # the pattern above with an empty state suffix -> group == kind)
-            for k in list(self.anims):
-                if k == kind or k.startswith(kind + "_"):
-                    self.anims[k] = [key for _, key in sorted(self.anims[k])]
+            for folder in folders:
+                found = {}
+                for p in sorted(glob.glob(os.path.join(folder, kind + "_*.png"))):
+                    key = os.path.basename(p)[:-4]
+                    mo = re.match(rf"({kind}(?:_[a-z]+)*)_(\d+)$", key)
+                    if not mo:
+                        continue
+                    state = mo.group(1)
+                    if state in self.anims:           # primary folder wins
+                        continue
+                    try:
+                        surf = pygame.image.load(p).convert_alpha()
+                    except Exception:
+                        continue
+                    self.imgs[key] = surf
+                    found.setdefault(state, []).append((int(mo.group(2)), key))
+                for state, frames in found.items():
+                    self.anims[state] = [k for _, k in sorted(frames)]
             base = self.anims.get(kind)
             if base:
                 self.enemy_ref[kind] = self.imgs[base[0]].get_height()
 
-    def _load(self, key):
-        """Load <key>.png, or transparently reassemble it from byte-parts
-        spread across other folders when it was split (see <key>.split.json)."""
-        p = os.path.join(self.folder, key + ".png")
+    def _load(self, key, folder=None):
+        """Load <key>.png from `folder`, or transparently reassemble it from
+        byte-parts spread across other folders when it was split (see
+        <key>.split.json)."""
+        folder = folder or self.folders[0]
+        p = os.path.join(folder, key + ".png")
         if os.path.isfile(p):
             try:
                 return pygame.image.load(p).convert_alpha()
             except Exception:
                 return None
-        mani = os.path.join(self.folder, key + ".split.json")
+        mani = os.path.join(folder, key + ".split.json")
         if os.path.isfile(mani):
             try:
                 parts = json.load(open(mani))["parts"]
                 data = b"".join(
                     open(pp if os.path.isabs(pp)
-                         else os.path.join(self.folder, pp), "rb").read()
+                         else os.path.join(folder, pp), "rb").read()
                     for pp in parts)
                 return pygame.image.load(io.BytesIO(data),
                                          key + ".png").convert_alpha()
@@ -550,8 +573,12 @@ class Shot:
                 assets.blit_fit(s, "toxic", sx, self.y, self.r * 3, self.r * 3)
             else:
                 glow(s, sx, self.y, self.r + 6, C_TOXIC, 120)
+                pygame.draw.circle(s, (14, 22, 18),
+                                   (int(sx), int(self.y)), int(self.r) + 1)   # rim
                 fcircle(s, sx, self.y, self.r, C_TOXIC)
                 fcircle(s, sx, self.y, self.r * 0.6, C_MOLD_DK)
+                fcircle(s, sx - self.r * 0.32, self.y - self.r * 0.32,
+                        self.r * 0.34, (210, 255, 200))                       # specular
             return
         col = self.color or C_SHOT
         name = "shot_charged" if self.level >= 1 else "shot"
@@ -559,9 +586,14 @@ class Shot:
             assets.blit_fit(s, name, sx, self.y, self.r * 3, self.r * 3,
                             flip=self.vx < 0)
         else:
+            # glossy energy orb: glow, dark rim, lit core, offset specular
             glow(s, sx, self.y, self.r + 7, col, 130)
+            pygame.draw.circle(s, (12, 18, 24), (int(sx), int(self.y)),
+                               int(self.r) + 1)
             fcircle(s, sx, self.y, self.r, col)
-            fcircle(s, sx, self.y, self.r * 0.55, (245, 252, 255))
+            fcircle(s, sx, self.y, self.r * 0.62, _lighten(col, 0.4))
+            fcircle(s, sx - self.r * 0.3, self.y - self.r * 0.3,
+                    self.r * 0.42, (245, 252, 255))
 
 
 # --------------------------------------------------------------------------- #
@@ -3587,12 +3619,22 @@ class Game:
         self.name_f = pygame.font.SysFont("arialblack,arial", 22, bold=True)
         self.boss_f = pygame.font.SysFont("arialblack,arial", 24, bold=True)
         here = os.path.dirname(os.path.abspath(__file__))
-        # prefer the retro pixel-art pack (Mega Man look); fall back to the
-        # photo-cut pack if the pixel pack hasn't been generated
+        # Use the real hand-drawn art in assets/ FIRST (TyGuy, field medic,
+        # micromold — the player's own images), and fall back to the generated
+        # pixel pack only for the sprites the real pack doesn't include (other
+        # enemies, bosses, pickups, HUD icons).
+        realdir = os.path.join(here, "assets")
         pixdir = os.path.join(here, "pixassets")
-        use_pix = os.path.isdir(pixdir) and os.path.isfile(
-            os.path.join(pixdir, "player_0.png"))
-        self.assets = AssetPack(pixdir if use_pix else os.path.join(here, "assets"))
+        folders = []
+        if os.path.isdir(realdir) and os.path.isfile(
+                os.path.join(realdir, "player_0.png")):
+            folders.append(realdir)
+        if os.path.isdir(pixdir) and os.path.isfile(
+                os.path.join(pixdir, "player_0.png")):
+            folders.append(pixdir)
+        if not folders:
+            folders = [realdir]
+        self.assets = AssetPack(folders)
         # persistent between missions (DesilPower HQ upgrades — Ch 3/4)
         self.armor = 0
         self.battery = 0
