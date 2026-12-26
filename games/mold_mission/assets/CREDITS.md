@@ -21,3 +21,9 @@ All other character, boss and environment art in assets/ is the project's own.
 ## Horrorslug enemy (horrorslug_*.png)
 - "Horror Slime" — https://opengameart.org/content/horror-slime
 - License: CC0 1.0. 8-frame crawl cycle sliced from the 64x32 sheet.
+
+## Greenslime & Ladybug enemies (greenslime_*.png, ladybug_*.png)
+- Kenney "Platformer Art: More animations and enemies" (by Kenney.nl),
+  mirrored on OpenGameArt — https://opengameart.org/content/platformer-art-more-animations-and-enemies
+- License: CC0 1.0 (Kenney's assets are public domain; credit optional).
+- Flat-vector enemies: idle + 2-frame walk + hit, on the shared machinery.

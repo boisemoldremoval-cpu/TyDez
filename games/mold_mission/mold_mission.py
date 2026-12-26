@@ -641,6 +641,7 @@ ENEMY_ASSET = {
     "corruptcyst": "corruptcyst",
     "shroomling": "shroomling", "oozeling": "oozeling",
     "sporepod": "sporepod", "horrorslug": "horrorslug",
+    "greenslime": "greenslime", "ladybug": "ladybug",
 }
 
 # ---- Animated-character framework -----------------------------------------
@@ -681,6 +682,12 @@ ANIMATED_CFG = {
                      hop_v=0, hop_cd=(2.0, 4.0), atk=None),       # bouncing blob
     "horrorslug": dict(w=54, h=26, hp=7, dmg=5, walk=44, run=72, far=340,
                        hop_v=0, hop_cd=(2.0, 4.0), atk=None),     # big slug tank
+    # Kenney flat-vector enemies (CC0, from Kenney's platformer pack mirrored on
+    # OpenGameArt — see assets/CREDITS.md). Idle + 2-frame walk squash + hit:
+    "greenslime": dict(w=40, h=28, hp=3, dmg=4, walk=70, run=108, far=300,
+                       hop_v=0, hop_cd=(2.0, 4.0), atk=None),     # mold-green slime
+    "ladybug": dict(w=44, h=26, hp=2, dmg=3, walk=86, run=126, far=320,
+                    hop_v=0, hop_cd=(2.0, 4.0), atk=None),        # scuttling bug
 }
 ANIMATED_ENEMIES = tuple(ANIMATED_CFG)
 
@@ -3387,6 +3394,9 @@ def build_level(mission=1):
             Enemy("shroomling", 820, GROUND_Y - 30),
             Enemy("shroomling", 1500, GROUND_Y - 30),
             Enemy("shroomling", 2050, GROUND_Y - 30),
+            # Kenney flat-vector CC0 enemies (see assets/CREDITS.md)
+            Enemy("greenslime", 1200, GROUND_Y - 28),
+            Enemy("greenslime", 2250, GROUND_Y - 28),
         ]
     elif mission == 2:  # Level 2 — Bathroom: vertical, steam vents, new roster
         for (x, y, w) in [(300, 400, 120), (520, 300, 120), (760, 210, 130),
@@ -3423,6 +3433,8 @@ def build_level(mission=1):
             Enemy("moldmite", 2300, GROUND_Y - 18), Enemy("moldmite", 2324, GROUND_Y - 18),
             Enemy("horrorslug", 1150, GROUND_Y - 26),
             Enemy("oozeling", 1700, GROUND_Y - 26),
+            Enemy("ladybug", 950, GROUND_Y - 26),
+            Enemy("ladybug", 2000, GROUND_Y - 26),
         ]
         hazards += [Hazard(x, GROUND_Y, "updraft", h=260) for x in (700, 1250, 1750, 2250)]
     elif mission == 4:  # Level 4 — Crawlspace: piers/beams, standing water
