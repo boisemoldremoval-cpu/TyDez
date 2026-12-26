@@ -155,6 +155,22 @@ C_LAB_DK = (32, 44, 58)
 C_PRIME = (150, 90, 180)
 C_PRIME_DK = (70, 40, 90)
 
+# Per-mission terrain theme for the textured platform/ground renderer:
+# top/bot = body gradient, surf/surfhi = the top surface layer + its highlight,
+# detail = which repeating surface motif to stamp along the tile.
+TERRAIN = {
+    1: dict(top=(60, 54, 46), bot=(28, 24, 18), surf=(86, 122, 58),
+            surfhi=(134, 174, 90), detail="moss"),
+    2: dict(top=(62, 98, 114), bot=(26, 46, 58), surf=(92, 152, 172),
+            surfhi=(156, 210, 226), detail="tile"),
+    3: dict(top=(122, 88, 56), bot=(66, 46, 28), surf=(152, 112, 68),
+            surfhi=(194, 154, 100), detail="plank"),
+    4: dict(top=(88, 68, 50), bot=(42, 32, 24), surf=(112, 88, 62),
+            surfhi=(146, 118, 82), detail="mud"),
+    5: dict(top=(72, 92, 112), bot=(30, 42, 56), surf=(98, 122, 148),
+            surfhi=(146, 176, 206), detail="panel"),
+}
+
 MISSIONS = {
     1: {"name": "THE BASEMENT", "boss": "SLUDGE KING",
         "briefing": "Damp, dark, and full of spores.",
@@ -4327,6 +4343,7 @@ class Game:
             return
 
         self._draw_world(t)
+        self._draw_atmosphere(t)
         self._hud()
 
         # boss introduction cutscene banner (V2C8)
@@ -4455,6 +4472,97 @@ class Game:
                 pygame.draw.circle(s, acc, (px_, py_), 6)
                 pygame.draw.circle(s, cap, (px_, py_), 6, 1)
 
+    def _terrain_grad(self, mission, h):
+        """Cached top→bottom body gradient strip for a tile of height h."""
+        h = max(1, int(h))
+        cache = self.__dict__.setdefault("_tgrad", {})
+        key = (mission, h)
+        if key not in cache:
+            th = TERRAIN[mission]
+            g = pygame.Surface((1, h))
+            for yy in range(h):
+                f = yy / h
+                g.set_at((0, yy), [int(a + (b - a) * f)
+                                   for a, b in zip(th["top"], th["bot"])])
+            cache[key] = g
+        return cache[key]
+
+    def _draw_tile(self, sx, y, w, h, mission):
+        """A textured, beveled, themed terrain tile (platform or ground)."""
+        s = self.screen
+        th = TERRAIN[mission]
+        ix, iy, iw, ih = int(sx), int(y), int(w), int(h)
+        if ix + iw < 0 or ix > WIDTH:
+            return
+        surf, surfhi = th["surf"], tuple(th["surfhi"])
+        dk = tuple(int(c * 0.6) for c in th["bot"])
+        # body gradient
+        s.blit(pygame.transform.scale(self._terrain_grad(mission, ih), (iw, ih)),
+               (ix, iy))
+        # top surface band + highlight
+        pygame.draw.rect(s, surf, (ix, iy, iw, 6))
+        pygame.draw.rect(s, surfhi, (ix, iy, iw, 2))
+        pygame.draw.rect(s, dk, (ix, iy + 6, iw, 1))              # seam
+        # edge bevels (lighter left, darker right) + bottom shadow lip
+        pygame.draw.rect(s, surfhi, (ix, iy, 2, ih))
+        pygame.draw.rect(s, dk, (ix + iw - 2, iy + 2, 2, ih - 2))
+        pygame.draw.rect(s, dk, (ix, iy + ih - 3, iw, 3))
+        # repeating surface detail, stable in world space
+        wx = int(sx + self.cam)
+        d = th["detail"]
+        if d == "moss":                       # hanging moss tufts
+            for gx in range(-(wx % 46), iw, 46):
+                bx = ix + gx
+                pygame.draw.rect(s, surf, (bx, iy + 6, 5, 4))
+                pygame.draw.rect(s, dk, (bx + 2, iy + 10, 1, 3))
+        elif d == "tile":                     # grout grid
+            for gx in range(-(wx % 34), iw, 34):
+                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
+            if ih > 26:
+                pygame.draw.line(s, dk, (ix, iy + ih // 2), (ix + iw, iy + ih // 2))
+        elif d == "plank":                    # vertical plank seams + nails
+            for gx in range(-(wx % 42), iw, 42):
+                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
+                pygame.draw.rect(s, surfhi, (ix + gx + 3, iy + 10, 1, 1))
+        elif d == "mud":                      # scattered pebbles
+            for i, gx in enumerate(range(-(wx % 38), iw, 38)):
+                oy = iy + 12 + (i * 7) % max(1, ih - 16)
+                pygame.draw.circle(s, dk, (ix + gx + 6, oy), 2)
+                pygame.draw.circle(s, th["surf"], (ix + gx + 16, oy + 4), 1)
+        elif d == "panel":                    # metal panel seams + rivets
+            for gx in range(-(wx % 50), iw, 50):
+                pygame.draw.line(s, dk, (ix + gx, iy + 7), (ix + gx, iy + ih - 3))
+                pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + 12), 1)
+                pygame.draw.circle(s, surfhi, (ix + gx + 4, iy + ih - 8), 1)
+
+    def _atmos_overlay(self):
+        """Cached vignette: darkens the screen edges for depth/focus."""
+        vig = getattr(self, "_vig", None)
+        if vig is None:
+            vig = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            steps = 150
+            for i in range(steps):
+                a = int(104 * (1 - i / steps) ** 2.2)
+                pygame.draw.rect(vig, (0, 0, 6, a),
+                                 (i, i, WIDTH - 2 * i, HEIGHT - 2 * i), width=1)
+            self._vig = vig
+        return vig
+
+    def _draw_atmosphere(self, t):
+        """Ambient drifting spore motes + a vignette over the world."""
+        s = self.screen
+        mc = TERRAIN[self.mission]["surfhi"]
+        for i in range(26):
+            px = (i * 149 + t * (10 + (i % 5) * 5)) % (WIDTH + 60) - 30
+            py = (i * 83 - t * (6 + (i % 3) * 3)) % (HEIGHT + 40) - 20
+            r = 2 if i % 3 == 0 else 1
+            a = 42 + int(30 * math.sin(t * 1.3 + i))
+            m = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
+            pygame.draw.circle(m, (mc[0], mc[1], mc[2], max(16, a)),
+                               (r + 1, r + 1), r)
+            s.blit(m, (int(px), int(py)))
+        s.blit(self._atmos_overlay(), (0, 0))
+
     def _draw_world(self, t):
         s, cam = self.screen, self.cam
         self._draw_parallax(t)
@@ -4477,31 +4585,12 @@ class Game:
             tint = (120, 130, 120, 255) if pr.used else (240, 248, 240, 255)
             sp.fill(tint, special_flags=pygame.BLEND_RGBA_MULT)
             s.blit(sp, (int(sx - dw / 2), int(GROUND_Y - dh)))
-        # platforms
+        # platforms + ground (textured, themed tiles)
         for (x, y, w, h) in self.plats:
             sx = x - cam
             if sx + w < 0 or sx > WIDTH:
                 continue
-            pkey = {1: "platform", 2: "platform2", 3: "platform3",
-                    4: "platform4", 5: "platform5"}[self.mission]
-            if self.assets.has(pkey):
-                s.blit(pygame.transform.smoothscale(
-                    self.assets.imgs[pkey], (int(w), int(h))), (int(sx), int(y)))
-            elif self.mission == 2:
-                pygame.draw.rect(s, C_TILE_DK, (int(sx), int(y), int(w), int(h)))
-                pygame.draw.rect(s, C_TILE, (int(sx), int(y), int(w), 6))
-            elif self.mission == 3:
-                pygame.draw.rect(s, C_WOOD_DK, (int(sx), int(y), int(w), int(h)))
-                pygame.draw.rect(s, C_WOOD, (int(sx), int(y), int(w), 6))
-            elif self.mission == 4:
-                pygame.draw.rect(s, C_MUD_DK, (int(sx), int(y), int(w), int(h)))
-                pygame.draw.rect(s, C_MUD, (int(sx), int(y), int(w), 6))
-            elif self.mission == 5:
-                pygame.draw.rect(s, C_LAB_DK, (int(sx), int(y), int(w), int(h)))
-                pygame.draw.rect(s, C_LAB, (int(sx), int(y), int(w), 6))
-            else:
-                pygame.draw.rect(s, (46, 40, 34), (int(sx), int(y), int(w), int(h)))
-                pygame.draw.rect(s, (70, 104, 52), (int(sx), int(y), int(w), 6))
+            self._draw_tile(sx, y, w, h, self.mission)
         # ladders (Mega Man): two rails + rungs
         for (lx, ly, lw, lh) in self.ladders:
             sx = lx - cam
