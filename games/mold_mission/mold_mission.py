@@ -617,12 +617,18 @@ class Shot:
         self.low = low              # fired from a crouch — can hit crouch_only mold
         self.r = 6 + level * 5 if level >= 0 else 10
         self.dead = False
+        self.wid = None             # weapon behaviour tag (uvcannon/fogger/...)
 
     def rect(self):
         return (self.x - self.r, self.y - self.r, self.r * 2, self.r * 2)
 
     def update(self, dt):
         self.x += self.vx * dt
+        life = getattr(self, "life", None)
+        if life is not None:                 # short-range spray fades out
+            self.life = life - dt
+            if self.life <= 0:
+                self.dead = True
         # cull off-screen on BOTH axes: an aimed shot can travel near-vertically
         # (never crossing an x bound), so without a y bound it would fly off and
         # its coordinate would overflow the draw layer
@@ -645,6 +651,37 @@ class Shot:
                         self.r * 0.34, (210, 255, 200))                       # specular
             return
         col = self.color or C_SHOT
+        wid = getattr(self, "wid", None)
+        if wid == "uvcannon":                       # piercing beam — a bright lance
+            glow(s, sx, self.y, self.r + 10, col, 150)
+            L = self.r * 2.4
+            dirx = 1 if self.vx >= 0 else -1
+            pygame.draw.line(s, _lighten(col, 0.5), (sx - dirx * L, self.y),
+                             (sx + dirx * L, self.y), int(self.r))
+            fcircle(s, sx, self.y, self.r * 0.8, (245, 252, 255))
+            return
+        if wid == "fogger":                         # soft fading puff
+            a = max(40, int(200 * min(1.0, getattr(self, "life", 0.3) / 0.32)))
+            puff = pygame.Surface((self.r * 6, self.r * 6), pygame.SRCALPHA)
+            for rr, al in ((self.r * 2.2, a // 3), (self.r * 1.4, a // 2)):
+                fcircle(puff, self.r * 3, self.r * 3, rr, (*col, al))
+            s.blit(puff, (sx - self.r * 3, self.y - self.r * 3))
+            return
+        if wid == "grenade":                        # lobbed bomb with a lit fuse
+            glow(s, sx, self.y, self.r + 6, col, 120)
+            fcircle(s, sx, self.y, self.r, (46, 60, 34))
+            fcircle(s, sx, self.y, self.r * 0.7, col)
+            fcircle(s, sx - self.r * 0.3, self.y - self.r * 0.3, self.r * 0.3,
+                    (235, 255, 210))
+            fcircle(s, sx + self.r * 0.5, self.y - self.r * 0.9, 2, (255, 220, 120))
+            return
+        if wid == "sealant":                        # heavy gooey glob
+            glow(s, sx, self.y, self.r + 5, col, 110)
+            fcircle(s, sx, self.y, self.r * 1.1, col)
+            fcircle(s, sx, self.y + self.r * 0.3, self.r * 0.7, _lighten(col, 0.3))
+            fcircle(s, sx - self.r * 0.3, self.y - self.r * 0.4, self.r * 0.3,
+                    (245, 255, 250))
+            return
         name = "shot_charged" if self.level >= 1 else "shot"
         if self.color is None and assets.has(name):
             assets.blit_fit(s, name, sx, self.y, self.r * 3, self.r * 3,
@@ -2889,12 +2926,42 @@ class Player:
         ang = math.radians(30) if self.aim_down else 0.0
 
         low = self.crouching or self.crouch_slide      # crouch-fired = can hit low mold
-        def _shoot(speed, dmg, lvl, scol):
-            sh = Shot(muzx, muzy, self.facing * speed * math.cos(ang),
-                      dmg, lvl, color=scol, low=low)
-            if self.aim_down:
-                sh.vy = speed * math.sin(ang)         # downward component
-            shots.append(sh)
+        def _shoot(speed, dmg, lvl, scol, wid):
+            # Each weapon flies differently (Mega Man's whole point):
+            #   buster/disinfect — a straight bolt
+            #   uvcannon         — a piercing beam that rakes a whole line
+            #   fogger           — a short-range 3-way spray that fades fast
+            #   sealant          — a heavy glob lobbed in an arc
+            #   grenade          — an arc that detonates in a blast radius
+            fx = self.facing
+            avy = speed * math.sin(ang) if self.aim_down else 0.0
+            def mk(vx, vy):
+                sh = Shot(muzx, muzy, vx, dmg, lvl, color=scol, low=low)
+                sh.vy = vy
+                sh.wid = wid
+                return sh
+            if wid == "uvcannon":
+                sh = mk(fx * speed * 1.2, avy)
+                sh.pierce = True
+                sh.r += 2
+                shots.append(sh)
+            elif wid == "fogger":
+                for spread in (-150, 0, 150):
+                    sh = mk(fx * speed * 0.78, avy + spread)
+                    sh.life = 0.34                     # short range: a close cone
+                    shots.append(sh)
+            elif wid == "sealant":
+                sh = mk(fx * speed * 0.85, avy - 230)  # lob
+                sh.grav = 900
+                shots.append(sh)
+            elif wid == "grenade":
+                sh = mk(fx * speed * 0.72, -270)       # high arc
+                sh.grav = 1000
+                sh.explode_r = 74
+                shots.append(sh)
+            else:                                       # buster / disinfect
+                sh = mk(fx * speed * math.cos(ang), avy)
+                shots.append(sh)
             parts.muzzle(muzx, muzy, self.facing, scol or C_CHARGE)
 
         # Charge-and-release BUSTER: pressing starts a bolt that GROWS while the
@@ -2920,15 +2987,15 @@ class Player:
                     self.empty_click = 0.18       # reserve empty — buster bolt
                 fcol, fdmg, fspd, snm = None, 2, 620, None
             if lvl == 2:                          # full charge — biggest, hardest
-                _shoot(fspd + 60, fdmg + 5, 2, fcol)
+                _shoot(fspd + 60, fdmg + 5, 2, fcol, snm)
                 snd.play("charge")
                 self.fire_anim = 0.24
             elif lvl == 1:                        # mid charge
-                _shoot(fspd + 30, fdmg + 2, 1, fcol)
+                _shoot(fspd + 30, fdmg + 2, 1, fcol, snm)
                 snd.play("shot_" + snm if snm else "shot")
                 self.fire_anim = 0.20
             else:                                 # tap — small bolt
-                _shoot(fspd, fdmg, 0, fcol)
+                _shoot(fspd, fdmg, 0, fcol, snm)
                 snd.play("shot_" + snm if snm else "shot")
                 self.fire_anim = 0.16
             self.charging = False
@@ -4282,6 +4349,10 @@ class Game:
                 g = getattr(sh, "grav", 0)
                 if g:
                     sh.vy += g * dt
+            # arcing ordnance (grenade) detonates when it reaches the ground
+            if getattr(sh, "explode_r", 0) and not sh.hostile and sh.y >= GROUND_Y - 4:
+                sh.dead = True
+                sh.boom = True
             if sh.hostile:
                 if overlap(*sh.rect(), *p.rect()):
                     if p.iframe <= 0 and p.dash_t <= 0:
@@ -4298,49 +4369,75 @@ class Game:
                     shot_hit = (sx0, sy0, sw, sh0 + 34)
                 else:
                     shot_hit = sh.rect()
+                pierce = getattr(sh, "pierce", False)
                 for e in self.enemies:
-                    if not e.dead and overlap(*shot_hit, *e.rect()):
-                        # crouch_only mold is armoured on top — a standing shot
-                        # pings off it; only a crouch-fired (low) shot connects.
-                        if e.crouch_only and not sh.low:
-                            self.parts.spark(sh.x, sh.y, (200, 200, 210), 4, 160)
+                    if e.dead or not overlap(*shot_hit, *e.rect()):
+                        continue
+                    if getattr(sh, "explode_r", 0):      # grenade detonates on contact
+                        sh.dead = True
+                        sh.boom = True
+                        break
+                    # crouch_only mold is armoured on top — a standing shot
+                    # pings off it; only a crouch-fired (low) shot connects.
+                    if e.crouch_only and not sh.low:
+                        self.parts.spark(sh.x, sh.y, (200, 200, 210), 4, 160)
+                        if not pierce:
                             sh.dead = True
                             break
-                        self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
-                        e.x += 14 if sh.vx > 0 else -14      # knockback
-                        if e.hurt(sh.dmg, self.parts):
-                            self.score += 100
-                            self.spores = max(0, self.spores - 50)
-                            self.shake = max(self.shake, 5)
-                            self.snd.play("kill")
-                            self._split(e, charged=(sh.level >= 2))
-                            self._maybe_drop(e)
-                        elif e.kind in ANIMATED_ENEMIES and sh.level >= 2:
-                            e.stun_t = max(e.stun_t, 0.5)      # charged bolt stuns it
-                            self.parts.spark(e.x + e.w / 2, e.y, C_SUN, 8, 220)
+                        continue
+                    if pierce:                           # beam hits each foe once
+                        hitset = getattr(sh, "_hit", None)
+                        if hitset is None:
+                            hitset = sh._hit = set()
+                        if id(e) in hitset:
+                            continue
+                        hitset.add(id(e))
+                    self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
+                    e.x += 14 if sh.vx > 0 else -14      # knockback
+                    if e.hurt(sh.dmg, self.parts):
+                        self.score += 100
+                        self.spores = max(0, self.spores - 50)
+                        self.shake = max(self.shake, 5)
+                        self.snd.play("kill")
+                        self._split(e, charged=(sh.level >= 2))
+                        self._maybe_drop(e)
+                    elif e.kind in ANIMATED_ENEMIES and sh.level >= 2:
+                        e.stun_t = max(e.stun_t, 0.5)      # charged bolt stuns it
+                        self.parts.spark(e.x + e.w / 2, e.y, C_SUN, 8, 220)
+                    if not pierce:
                         sh.dead = True
                         break
                 if not sh.dead and not getattr(sh, "from_turret", False) \
                         and self.boss and overlap(*sh.rect(), *self.boss.rect()):
-                    dmg = sh.dmg
-                    # Mega Man weakness: the weapon won from the PREVIOUS boss
-                    # tears into this one for double damage
-                    if p.weapon and p.weapon == BOSS_WEAKNESS.get(self.mission):
-                        dmg *= 2
-                        self.parts.spark(sh.x, sh.y, (255, 240, 150), 6, 220)
-                    self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
-                    if self.boss.weak_open > 0 and overlap(*sh.rect(), *self.boss.weak_rect()):
-                        dmg *= 2
-                        self.parts.spark(sh.x, sh.y, (150, 255, 180), 8, 260)
-                        self.shake = max(self.shake, 10)
-                        self.hitstop = max(self.hitstop, 0.04)
-                        self.snd.play("weak")
-                    else:
-                        self.shake = max(self.shake, 4)
-                        self.snd.play("bosshit")
-                    if self.boss.hurt(dmg, self.parts):
-                        self._boss_defeated()
-                    sh.dead = True
+                    if getattr(sh, "explode_r", 0):      # grenade bursts on the boss
+                        sh.dead = True
+                        sh.boom = True
+                    elif not (pierce and getattr(sh, "_bosshit", False)):
+                        if pierce:
+                            sh._bosshit = True             # beam tags the boss once
+                        dmg = sh.dmg
+                        # Mega Man weakness: the weapon won from the PREVIOUS boss
+                        # tears into this one for double damage
+                        if p.weapon and p.weapon == BOSS_WEAKNESS.get(self.mission):
+                            dmg *= 2
+                            self.parts.spark(sh.x, sh.y, (255, 240, 150), 6, 220)
+                        self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
+                        if self.boss.weak_open > 0 and overlap(*sh.rect(), *self.boss.weak_rect()):
+                            dmg *= 2
+                            self.parts.spark(sh.x, sh.y, (150, 255, 180), 8, 260)
+                            self.shake = max(self.shake, 10)
+                            self.hitstop = max(self.hitstop, 0.04)
+                            self.snd.play("weak")
+                        else:
+                            self.shake = max(self.shake, 4)
+                            self.snd.play("bosshit")
+                        if self.boss.hurt(dmg, self.parts):
+                            self._boss_defeated()
+                        if not pierce:
+                            sh.dead = True
+                if getattr(sh, "boom", False) and not getattr(sh, "_exploded", False):
+                    sh._exploded = True
+                    self._explode(sh)
         if self._new_shots:
             self.shots.extend(self._new_shots)
             self._new_shots = []
@@ -4612,6 +4709,35 @@ class Game:
             self.weaponget = wid
             self.weaponget_t = 5.0
         self.snd.play("win")
+
+    def _explode(self, sh):
+        """Grenade blast: radial damage to every enemy (and the boss) in range."""
+        r = sh.explode_r
+        cx, cy = sh.x, sh.y
+        col = sh.color or (150, 240, 90)
+        self.parts.splat(cx, cy, col, 18)
+        self.parts.spark(cx, cy, (255, 232, 150), 16, 340)
+        self.shake = max(self.shake, 9)
+        self.hitstop = max(self.hitstop, 0.03)
+        self.snd.play("kill")
+        for e in self.enemies:
+            if e.dead:
+                continue
+            ex, ey = e.x + e.w / 2, e.y + e.h / 2
+            if (ex - cx) ** 2 + (ey - cy) ** 2 <= (r + max(e.w, e.h) / 2) ** 2:
+                if e.hurt(sh.dmg, self.parts):
+                    self.score += 100
+                    self._split(e, charged=True)
+                    self._maybe_drop(e)
+        if self.boss and not getattr(sh, "from_turret", False):
+            bx, by, bw, bh = self.boss.rect()
+            bcx, bcy = bx + bw / 2, by + bh / 2
+            if (bcx - cx) ** 2 + (bcy - cy) ** 2 <= (r + max(bw, bh) / 2) ** 2:
+                dmg = sh.dmg
+                if self.player.weapon == BOSS_WEAKNESS.get(self.mission):
+                    dmg *= 2
+                if self.boss.hurt(dmg, self.parts):
+                    self._boss_defeated()
 
     def _maybe_drop(self, e):
         # a fully-animated enemy (Micro Mold) leaves a brief DEATH SPLAT where it
