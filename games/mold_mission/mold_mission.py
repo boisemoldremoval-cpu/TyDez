@@ -228,6 +228,31 @@ def _lighten(color, amt):
     return tuple(min(255, int(c + (255 - c) * amt)) for c in color[:3])
 
 
+def _boss_jitter(b):
+    """Horizontal liveliness for a boss: a slow, heavy menacing sway, plus a
+    sharp recoil shake in the moment after it's been hit. Keeps a boss from
+    ever reading as a static image."""
+    j = math.sin(b.t * 0.9) * 4.0
+    hit = getattr(b, "hit", 0.0)
+    if hit > 0:
+        j += math.sin(b.t * 70.0) * 8.0 * min(1.0, hit / 0.1)
+    return j
+
+
+def _boss_squash(b):
+    """Vertical liveliness for a boss: deep breathing (two sine layers), a swell
+    on an attack/slam wind-up, and a recoil-squish when hit."""
+    t = b.t
+    sq = 1.0 + 0.06 * math.sin(t * 2.4) + 0.03 * math.sin(t * 5.3)
+    if getattr(b, "slam", 0.0) > 0:
+        sq *= 1.0 + 0.10 * min(1.0, b.slam / 0.3)
+    if getattr(b, "weak_open", 0.0) > 0:
+        sq *= 1.0 + 0.045 * math.sin(t * 8.0)
+    if getattr(b, "hit", 0.0) > 0:
+        sq *= 0.95
+    return sq
+
+
 def fcircle(s, cx, cy, r, color):
     cx, cy, r = int(cx), int(cy), int(r)
     if r < 1:
@@ -1342,14 +1367,22 @@ class Enemy:
         y += bob
         cy += bob
         if assets.has(want):
-            # idle breathing pulse + a quick squash on hit, so every enemy is
-            # visibly alive even between its keyframes
-            breath = 1.0 + 0.045 * math.sin(self.t * 3.2 + self.x * 0.01)
-            if self.hit > 0:
-                breath *= 0.9
+            # idle breathing pulse, plus weighty reactions so every enemy reads
+            # as alive and combat lands with impact: recoil-knockback when hit,
+            # a lunge when attacking, a spring in the walk.
+            breath = 1.0 + 0.05 * math.sin(self.t * 3.2 + self.x * 0.01)
             flip = (self.turret_face < 0 if self.kind == "sporeturret"
                     else self.vx < 0)
-            assets.blit_char(s, want, cx, y + self.h, self.h * CHAR_H,
+            fdir = -1 if flip else 1
+            lean = 0.0
+            if self.hit > 0:                       # knocked back + squished
+                breath *= 0.84
+                lean = -fdir * 6.0 * min(1.0, self.hit / 0.12)
+            elif getattr(self, "atk_anim", 0.0) > 0:   # lunge toward Ty
+                lean = fdir * 6.0 * min(1.0, self.atk_anim / 0.4)
+            elif abs(self.vx) > 8:                 # spring in the step
+                breath *= 1.0 + 0.03 * math.sin(self.t * 9.0)
+            assets.blit_char(s, want, cx + lean, y + self.h, self.h * CHAR_H,
                              flip=flip, squash=breath)
         elif self.kind == "sentinel":
             orrect(s, (x + 4, y + 8, self.w - 8, self.h - 8), C_LAB_DK, 6)
@@ -1596,7 +1629,7 @@ class Boss:
         return False
 
     def draw(self, s, cam, assets):
-        x, y = self.x - cam, self.y + self.bob
+        x, y = self.x - cam + _boss_jitter(self), self.y + self.bob
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.6, (60, 90, 40), 70)
         if self.slam > 0:
@@ -1609,7 +1642,7 @@ class Boss:
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
                              flip=True,
-                             squash=1.0 + 0.03 * math.sin(self.t * 2.4))
+                             squash=_boss_squash(self))
         else:
             pygame.draw.ellipse(s, C_BOSS_DK, (int(x), int(y + 20), self.w, self.h - 20))
             pygame.draw.ellipse(s, C_BOSS, (int(x + 16), int(y + 30),
@@ -1725,7 +1758,7 @@ class ShowerBeast:
         return False
 
     def draw(self, s, cam, assets):
-        x, y = self.x - cam, self.y + self.bob
+        x, y = self.x - cam + _boss_jitter(self), self.y + self.bob
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.6, (90, 130, 150), 70)
         if self.slam > 0:
@@ -1735,7 +1768,7 @@ class ShowerBeast:
             bkey = "boss2_hurt"    # phase-shift glow while the core is exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
-                             squash=1.0 + 0.03 * math.sin(self.t * 2.4))
+                             squash=_boss_squash(self))
         else:
             # bathtub/tile creature
             pygame.draw.ellipse(s, C_TILE_DK, (int(x), int(y + 30), self.w, self.h - 30))
@@ -1850,7 +1883,7 @@ class SporeQueen:
         return False
 
     def draw(self, s, cam, assets):
-        x, y = self.x - cam, self.y + self.bob
+        x, y = self.x - cam + _boss_jitter(self), self.y + self.bob
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.6, (150, 130, 60), 70)
         bkey = "boss3"
@@ -1858,7 +1891,7 @@ class SporeQueen:
             bkey = "boss3_hurt"
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
-                             squash=1.0 + 0.03 * math.sin(self.t * 2.4))
+                             squash=_boss_squash(self))
         else:
             # spore-membrane wings
             for wdir in (-1, 1):
@@ -1971,7 +2004,7 @@ class CrawlorBoss:
         return False
 
     def draw(self, s, cam, assets):
-        x, y = self.x - cam, self.y + self.bob
+        x, y = self.x - cam + _boss_jitter(self), self.y + self.bob
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.5, (60, 100, 50), 70)
         if self.slam > 0:
@@ -1981,7 +2014,7 @@ class CrawlorBoss:
             bkey = "boss4_hurt"    # roaring maw while the cores are exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
-                             squash=1.0 + 0.03 * math.sin(self.t * 2.4))
+                             squash=_boss_squash(self))
         else:
             # segmented armored worm
             for k in range(6):
@@ -2092,7 +2125,7 @@ class MoldiusPrime:
         return False
 
     def draw(self, s, cam, assets):
-        x, y = self.x - cam, self.y + self.bob
+        x, y = self.x - cam + _boss_jitter(self), self.y + self.bob
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.6, C_PRIME, 90)
         if self.slam > 0:
@@ -2102,7 +2135,7 @@ class MoldiusPrime:
             bkey = "boss5_hurt"     # rears into enrage while the core is exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
-                             squash=1.0 + 0.03 * math.sin(self.t * 2.4))
+                             squash=_boss_squash(self))
         else:
             pygame.draw.ellipse(s, C_PRIME_DK, (int(x), int(y + 20), self.w, self.h - 20))
             pygame.draw.ellipse(s, (100, 66, 130), (int(x + 20), int(y + 34),
