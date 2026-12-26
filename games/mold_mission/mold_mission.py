@@ -129,6 +129,10 @@ IFRAMES = 1.0
 MAX_ENERGY = 100
 HP_PACK = 25
 ENERGY_CELL = 30
+# Mega Man per-weapon ammo: each special weapon fires from its own reserve
+# (the Mega Buster is free). Costs scale with charge tier.
+WAMMO_MAX = 100
+WAMMO_COST = {0: 6, 1: 11, 2: 18}      # tap / mid / full-charge shot
 COYOTE = 0.10
 SLUDGE_HP = 220
 BEAST_HP = 260
@@ -2511,6 +2515,8 @@ class Player:
         self.near_prop = False      # crouched beside cover (set by Game)
         self.near_pickup = False    # crouched over a pickup (set by Game)
         self.weapon = None          # equipped pick-up weapon id (None = blaster)
+        self.wammo = {}             # per-weapon energy reserve (Mega Man ammo)
+        self.empty_click = 0.0      # brief "out of ammo" flash
         # item carry / interact (Batch 7 — drives the pickup/carry/throw/place/
         # use video clips). Game owns the crates/props and consumes the wants.
         self.carrying = None        # Crate Ty is holding (None = empty-handed)
@@ -2883,13 +2889,13 @@ class Player:
         ang = math.radians(30) if self.aim_down else 0.0
 
         low = self.crouching or self.crouch_slide      # crouch-fired = can hit low mold
-        def _shoot(speed, dmg, lvl):
+        def _shoot(speed, dmg, lvl, scol):
             sh = Shot(muzx, muzy, self.facing * speed * math.cos(ang),
-                      dmg, lvl, color=col, low=low)
+                      dmg, lvl, color=scol, low=low)
             if self.aim_down:
                 sh.vy = speed * math.sin(ang)         # downward component
             shots.append(sh)
-            parts.muzzle(muzx, muzy, self.facing, col or C_CHARGE)
+            parts.muzzle(muzx, muzy, self.facing, scol or C_CHARGE)
 
         # Charge-and-release BUSTER: pressing starts a bolt that GROWS while the
         # button is held (capped at CHARGE_MAX), and RELEASING fires it in the
@@ -2902,20 +2908,32 @@ class Player:
             self.charge = min(self.charge + dt, CHARGE_MAX)
         if not fire and self.fire_prev and self.charging:
             c = self.charge
-            if c >= 0.85:                       # full charge — biggest, hardest
-                _shoot(spd + 60, dmg0 + 5, 2)
+            lvl = 2 if c >= 0.85 else (1 if c >= 0.4 else 0)
+            # A special weapon fires from its own reserve; when that reserve
+            # can't cover the shot it falls back to the free Mega Buster, so Ty
+            # is never left unable to shoot (and the autoplay bot keeps firing).
+            if self.weapon and self.wammo.get(self.weapon, 0) >= WAMMO_COST[lvl]:
+                self.wammo[self.weapon] -= WAMMO_COST[lvl]
+                fcol, fdmg, fspd, snm = col, dmg0, spd, self.weapon
+            else:
+                if self.weapon:
+                    self.empty_click = 0.18       # reserve empty — buster bolt
+                fcol, fdmg, fspd, snm = None, 2, 620, None
+            if lvl == 2:                          # full charge — biggest, hardest
+                _shoot(fspd + 60, fdmg + 5, 2, fcol)
                 snd.play("charge")
                 self.fire_anim = 0.24
-            elif c >= 0.4:                      # mid charge
-                _shoot(spd + 30, dmg0 + 2, 1)
-                snd.play("shot_" + self.weapon if self.weapon else "shot")
+            elif lvl == 1:                        # mid charge
+                _shoot(fspd + 30, fdmg + 2, 1, fcol)
+                snd.play("shot_" + snm if snm else "shot")
                 self.fire_anim = 0.20
-            else:                               # tap — small bolt
-                _shoot(spd, dmg0, 0)
-                snd.play("shot_" + self.weapon if self.weapon else "shot")
+            else:                                 # tap — small bolt
+                _shoot(fspd, fdmg, 0, fcol)
+                snd.play("shot_" + snm if snm else "shot")
                 self.fire_anim = 0.16
             self.charging = False
             self.charge = 0.0
+        self.empty_click = max(0.0, self.empty_click - dt)
         self.fire_prev = fire
 
     def draw(self, s, cam, assets, t):
@@ -4010,6 +4028,10 @@ class Game:
         self.player.maxenergy = MAX_ENERGY + self.battery * 20
         self.player.speed_mult = 1.0 + self.speed * 0.10
         self.player.hp = self.player.maxhp
+        # weapons already earned arrive with a full reserve (Mega Man: weapon
+        # energy refills between stages)
+        for w in getattr(self, "owned", ()):
+            self.player.wammo[w] = WAMMO_MAX
         self.player.energy = self.player.maxenergy
         self.shots = []
         self.pickups = []
@@ -4397,7 +4419,10 @@ class Game:
                     self.weapon_msg = "1-UP!"
                     self.weapon_msg_t = 2.0
                     self.snd.play("coin")
-                else:
+                else:                             # energy pellet
+                    if p.weapon:                  # tops up the equipped weapon
+                        p.wammo[p.weapon] = min(
+                            WAMMO_MAX, p.wammo.get(p.weapon, 0) + ENERGY_CELL + 6)
                     p.energy = min(p.maxenergy, p.energy + ENERGY_CELL)
                     self.snd.play("energy")
         self.pickups = [pk for pk in self.pickups if not pk.got]
@@ -4408,6 +4433,7 @@ class Game:
                 wp.got = True
                 p.weapon = wp.wid
                 self.owned.add(wp.wid)
+                p.wammo[wp.wid] = WAMMO_MAX       # full reserve on pick-up
                 self.weapon_msg = WEAPONS[wp.wid]["name"]
                 self.weapon_msg_t = 2.2
                 self.snd.play("weapon")
@@ -4582,6 +4608,7 @@ class Game:
         wid = BOSS_WEAPON.get(self.mission)
         if wid:
             self.owned.add(wid)
+            self.player.wammo[wid] = WAMMO_MAX    # arrive with a full reserve
             self.weaponget = wid
             self.weaponget_t = 5.0
         self.snd.play("win")
@@ -5153,7 +5180,10 @@ class Game:
         gx, gy = 20, 20
         hp_h = self._mmx_gauge(gx, gy, p.hp / p.maxhp, C_HP)
         wcol = tuple(WEAPONS[p.weapon]["color"]) if p.weapon else (96, 172, 240)
-        self._mmx_gauge(gx + 22, gy, p.energy / p.maxenergy, wcol)
+        # special weapon shows its own ammo reserve; buster shows tool energy
+        wfrac = (p.wammo.get(p.weapon, 0) / WAMMO_MAX) if p.weapon \
+            else (p.energy / p.maxenergy)
+        self._mmx_gauge(gx + 22, gy, wfrac, wcol)
         # weapon name + charge meter beside the gauges
         wlabel = WEAPONS[p.weapon]["name"] if p.weapon else "MEGA BUSTER"
         self._t(self.small, wlabel, (gx + 50, gy + 2), wcol)
