@@ -3770,8 +3770,17 @@ class Game:
         key = {1: "background", 2: "background2", 3: "background3",
                4: "background4", 5: "background5"}[mission]
         if self.assets.has(key):
-            return pygame.transform.smoothscale(
+            bg = pygame.transform.smoothscale(
                 self.assets.imgs[key], (WIDTH, HEIGHT)).convert()
+            # The Kenney backgrounds are bright daylight scenes; darken them so
+            # the foreground characters and the HUD text keep contrast and the
+            # stage holds a little atmosphere. A soft bottom-up shade adds depth.
+            tint = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            for yy in range(HEIGHT):
+                a = int(70 + 70 * (yy / HEIGHT))      # 70 at top -> 140 at base
+                pygame.draw.line(tint, (6, 10, 16, a), (0, yy), (WIDTH, yy))
+            bg.blit(tint, (0, 0))
+            return bg
         # Missions 3-5 have no commissioned background image, so paint a full
         # themed, atmospheric backdrop in code (attic / crawlspace / lab) to
         # match the depth of the Mission 1-2 art rather than a flat gradient.

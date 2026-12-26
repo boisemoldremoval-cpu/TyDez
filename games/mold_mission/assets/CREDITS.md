@@ -35,3 +35,11 @@ All other character, boss and environment art in assets/ is the project's own.
 - Enemies: Kenney Enemy sprites (slime/bee/bat/fly/frog/ghost/spider/snake/
   worm/snail/mouse/fish/grassBlock/spinner/barnacle/piranha) mapped thematically.
 - License: CC0 1.0 (Kenney.nl, public domain; credit optional).
+
+## Backgrounds, ally, HUD portraits — Kenney CC0
+- Backgrounds (all 5 stages): Kenney "Platformer Pack Redux" background art
+  (land / shroom / desert), darkened at load for contrast and mood.
+- Field-medic ally + HQ crew (Ellis, Rex, Mira, Engineer, Medic): Kenney alien
+  characters (beige/green/pink/blue/yellow).
+- Molde (antagonist HUD face): Kenney ghost.
+- License: CC0 1.0.
