@@ -308,9 +308,10 @@ class AssetPack:
         self.imgs = {}
         self._scaled = {}
         self.folder = folder
-        # pixel-art packs scale with nearest-neighbour so the chunky pixels stay
-        # crisp; the legacy photo-cut pack keeps smoothscale
-        self.nearest = os.path.basename(folder).startswith("pix")
+        # The pixel art is now rendered at high resolution with anti-aliased
+        # edges, so it scales down with smoothscale for a smooth, less-blocky
+        # look (nearest would re-introduce the stair-stepping at display size).
+        self.nearest = False
         for name in ASSET_NAMES:
             # base sprite + optional state variants (enemy/boss animations):
             # <name>_run / _hurt / _attack drop in and animate automatically

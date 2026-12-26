@@ -17,7 +17,11 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "pixassets")
-SCALE = 2                       # logical pixel -> PNG pixel block
+SCALE = 4                       # logical pixel -> PNG pixel block (output res)
+SS = 12                         # internal supersample (render res); must be a
+#                                 multiple of SCALE — curves are drawn at SS×
+#                                 then area-averaged down to SCALE× for smooth,
+#                                 anti-aliased (less blocky) edges.
 
 # ---- NES-ish palette (RGBA) ------------------------------------------------ #
 T = (0, 0, 0, 0)
@@ -49,43 +53,54 @@ GRN = (120, 220, 96, 255)
 
 
 def canvas(h=40, w=32):
-    return np.zeros((h, w, 4), dtype=np.uint8)
+    # allocate at the internal supersample resolution
+    return np.zeros((h * SS, w * SS, 4), dtype=np.uint8)
 
 
 def px(g, x, y, c):
-    if 0 <= y < g.shape[0] and 0 <= x < g.shape[1]:
-        g[y, x] = c
+    """Fill one *logical* pixel — an SS×SS block in the high-res grid."""
+    hx, hy = int(x) * SS, int(y) * SS
+    y0, y1 = max(0, hy), min(g.shape[0], hy + SS)
+    x0, x1 = max(0, hx), min(g.shape[1], hx + SS)
+    if y1 > y0 and x1 > x0:
+        g[y0:y1, x0:x1] = c
 
 
 def rect(g, x0, y0, x1, y1, c):
-    for y in range(min(y0, y1), max(y0, y1) + 1):
-        for x in range(min(x0, x1), max(x0, x1) + 1):
-            px(g, x, y, c)
+    xa, xb = min(x0, x1), max(x0, x1)
+    ya, yb = min(y0, y1), max(y0, y1)
+    hx0, hy0 = max(0, int(xa) * SS), max(0, int(ya) * SS)
+    hx1 = min(g.shape[1], (int(xb) + 1) * SS)
+    hy1 = min(g.shape[0], (int(yb) + 1) * SS)
+    if hy1 > hy0 and hx1 > hx0:
+        g[hy0:hy1, hx0:hx1] = c
 
 
 def disc(g, cx, cy, r, c):
-    for y in range(int(cy - r), int(cy + r) + 1):
-        for x in range(int(cx - r), int(cx + r) + 1):
-            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + r * 0.4:
-                px(g, x, y, c)
+    """A smooth filled circle rendered at high resolution (anti-aliases down)."""
+    cxx, cyy, rr = cx * SS, cy * SS, r * SS
+    y0, y1 = max(0, int(cyy - rr)), min(g.shape[0], int(cyy + rr) + 1)
+    x0, x1 = max(0, int(cxx - rr)), min(g.shape[1], int(cxx + rr) + 1)
+    if y1 <= y0 or x1 <= x0:
+        return
+    ys = np.arange(y0, y1)[:, None]
+    xs = np.arange(x0, x1)[None, :]
+    mask = (xs - cxx) ** 2 + (ys - cyy) ** 2 <= rr * rr + rr * 0.4
+    g[y0:y1, x0:x1][mask] = c
 
 
 def outline(g, col=OUT_):
-    """Trace a 1px outline into transparent cells 4-adjacent to opaque ones."""
+    """Dark silhouette outline ~1 logical px thick (dilate the alpha by SS)."""
     op = g[:, :, 3] > 0
-    h, w = op.shape
-    edge = np.zeros_like(op)
-    edge[1:, :] |= op[:-1, :]
-    edge[:-1, :] |= op[1:, :]
-    edge[:, 1:] |= op[:, :-1]
-    edge[:, :-1] |= op[:, 1:]
-    # diagonals for a rounder silhouette
-    edge[1:, 1:] |= op[:-1, :-1]
-    edge[1:, :-1] |= op[:-1, 1:]
-    edge[:-1, 1:] |= op[1:, :-1]
-    edge[:-1, :-1] |= op[1:, 1:]
-    mask = edge & (~op)
-    g[mask] = col
+    cur = op.copy()
+    for _ in range(SS):
+        nxt = cur.copy()
+        nxt[1:, :] |= cur[:-1, :]; nxt[:-1, :] |= cur[1:, :]
+        nxt[:, 1:] |= cur[:, :-1]; nxt[:, :-1] |= cur[:, 1:]
+        nxt[1:, 1:] |= cur[:-1, :-1]; nxt[1:, :-1] |= cur[:-1, 1:]
+        nxt[:-1, 1:] |= cur[1:, :-1]; nxt[:-1, :-1] |= cur[1:, 1:]
+        cur = nxt
+    g[cur & (~op)] = col
 
 
 def _blend(a, b, t):
@@ -94,24 +109,35 @@ def _blend(a, b, t):
 
 
 def top_rim(g, light=(230, 250, 255, 255), amt=0.45):
-    """SNES top-lighting: brighten the topmost opaque pixel of each column, and
-    add a faint cool ambient-occlusion tint to the very bottom pixel."""
+    """SNES top-lighting: brighten the top edge of each column, cool-tint the
+    bottom. Blends ~1 logical px (SS high-res rows) so it survives downsample."""
     h, w = g.shape[:2]
-    for x in range(w):
+    for x in range(0, w, SS):
         col = np.where(g[:, x, 3] > 0)[0]
         if len(col) == 0:
             continue
-        ty = col[0]
-        g[ty, x] = _blend(g[ty, x], light, amt)
-        by = col[-1]
-        if by > ty + 1:
-            g[by, x] = _blend(g[by, x], (20, 28, 46, 255), 0.35)
+        top, bot = col[0], col[-1]
+        for k in range(min(SS, len(col))):
+            fade = amt * (1 - k / SS)
+            row = g[top + k, x:x + SS]
+            for xx in range(row.shape[0]):
+                if row[xx, 3] > 0:
+                    row[xx] = _blend(row[xx], light, fade)
+        if bot > top + SS:
+            for k in range(min(SS, len(col))):
+                fade = 0.35 * (1 - k / SS)
+                row = g[bot - k, x:x + SS]
+                for xx in range(row.shape[0]):
+                    if row[xx, 3] > 0:
+                        row[xx] = _blend(row[xx], (20, 28, 46, 255), fade)
 
 
 def save(g, name, scale=SCALE):
-    img = Image.fromarray(g, "RGBA")
-    if scale != 1:
-        img = img.resize((g.shape[1] * scale, g.shape[0] * scale), Image.NEAREST)
+    # g is the high-res (logical×SS) grid. Area-average it down to the output
+    # resolution (logical×scale) so curved/diagonal edges anti-alias smoothly.
+    out_w = g.shape[1] // SS * scale
+    out_h = g.shape[0] // SS * scale
+    img = Image.fromarray(g, "RGBA").resize((out_w, out_h), Image.BOX)
     img.save(os.path.join(OUT, name + ".png"))
 
 
@@ -374,19 +400,22 @@ def ramp(base, steps=6):
 
 
 def fill_ellipse(g, cx, cy, rw, rh, c, dither=0):
-    """dither: 0 solid, 1 only (x+y) even, 2 only (x+y) odd — for stippled
-    tier transitions (SNES gradient dithering)."""
+    """A smooth filled ellipse rendered at high resolution (anti-aliases down).
+    dither: 0 solid, else a *logical*-pixel checker for stippled SNES gradient
+    transitions (1 keeps even logical cells, 2 keeps odd)."""
     if rw <= 0 or rh <= 0:
         return
-    for y in range(int(cy - rh), int(cy + rh) + 1):
-        dy = (y - cy) / rh
-        if abs(dy) > 1:
-            continue
-        half = rw * math.sqrt(max(0.0, 1 - dy * dy))
-        for x in range(int(round(cx - half)), int(round(cx + half)) + 1):
-            if dither and ((x + y) & 1) != (dither - 1):
-                continue
-            px(g, x, y, c)
+    cxx, cyy, rwh, rhh = cx * SS, cy * SS, rw * SS, rh * SS
+    y0, y1 = max(0, int(cyy - rhh)), min(g.shape[0], int(cyy + rhh) + 1)
+    x0, x1 = max(0, int(cxx - rwh)), min(g.shape[1], int(cxx + rwh) + 1)
+    if y1 <= y0 or x1 <= x0:
+        return
+    ys = np.arange(y0, y1)[:, None]
+    xs = np.arange(x0, x1)[None, :]
+    mask = ((xs - cxx) / rwh) ** 2 + ((ys - cyy) / rhh) ** 2 <= 1.0
+    if dither:
+        mask &= (((xs // SS) + (ys // SS)) & 1) == (dither - 1)
+    g[y0:y1, x0:x1][mask] = c
 
 
 def shaded_blob(g, cx, cy, rw, rh, cm, flat_bottom=False):
@@ -420,7 +449,9 @@ def shaded_blob(g, cx, cy, rw, rh, cm, flat_bottom=False):
         if abs(dx) > 0.95:
             continue
         ty = int(cy - rh * math.sqrt(max(0.0, 1 - dx * dx)))
-        if g[max(0, min(g.shape[0] - 1, ty)), max(0, min(g.shape[1] - 1, xx)), 3] > 0:
+        sy = max(0, min(g.shape[0] - 1, ty * SS))
+        sx = max(0, min(g.shape[1] - 1, xx * SS))
+        if g[sy, sx, 3] > 0:
             px(g, xx, ty, R[4] if abs(dx) > 0.4 else R[5])
     return R
 
@@ -431,7 +462,9 @@ def spots(g, cx, cy, rw, rh, c, seed, n=5):
     for _ in range(n):
         a = rr.uniform(0, 6.28); d = rr.uniform(0.2, 0.75)
         sx = int(cx + math.cos(a) * rw * d); sy = int(cy + math.sin(a) * rh * d)
-        if g[max(0, min(g.shape[0] - 1, sy)), max(0, min(g.shape[1] - 1, sx)), 3] > 0:
+        gy = max(0, min(g.shape[0] - 1, sy * SS))
+        gx = max(0, min(g.shape[1] - 1, sx * SS))
+        if g[gy, gx, 3] > 0:
             disc(g, sx, sy, 1, c)
 
 
