@@ -214,10 +214,19 @@ WEAPONS = {
                   "dmg": 6, "spd": 470},
 }
 WEAPON_ORDER = ["disinfect", "uvcannon", "fogger", "sealant", "grenade"]
-# Mega Man weapon chain: each boss GRANTS a weapon on defeat (Weapon Get), and
-# is itself WEAK to the weapon won from the previous boss (2x damage).
+# Mega Man weapon chain: each boss GRANTS a weapon on defeat (Weapon Get).
 BOSS_WEAPON = {m: WEAPON_ORDER[m - 1] for m in (1, 2, 3, 4, 5)}
-BOSS_WEAKNESS = {m: WEAPON_ORDER[(m - 2) % len(WEAPON_ORDER)] for m in (1, 2, 3, 4, 5)}
+# Each boss has ONE weapon it is especially WEAK to (2x damage) — the Mega Man
+# "right tool for the job" puzzle. The pairings are thematic, and every stage
+# drops its own boss's weakness weapon (see build_level), so the answer is
+# always findable in the stage; hitting a boss with it surfaces a WEAKNESS cue.
+BOSS_WEAKNESS = {
+    1: "fogger",      # Sludge King   — thermal heat dries out the slime
+    2: "sealant",     # Shower Beast  — sealant caps its pressure jets
+    3: "grenade",     # Spore Queen   — splash damage shreds her spore swarm
+    4: "uvcannon",    # Crawlor       — the piercing beam skewers the spider
+    5: "disinfect",   # Moldius Prime — the original purifier cleanses the core
+}
 
 
 def overlap(ax, ay, aw, ah, bx, by, bw, bh):
@@ -2947,8 +2956,8 @@ class Player:
                 shots.append(sh)
             elif wid == "fogger":
                 for spread in (-150, 0, 150):
-                    sh = mk(fx * speed * 0.78, avy + spread)
-                    sh.life = 0.34                     # short range: a close cone
+                    sh = mk(fx * speed * 0.95, avy + spread)
+                    sh.life = 0.52                     # mid-short range cone
                     shots.append(sh)
             elif wid == "sealant":
                 sh = mk(fx * speed * 0.85, avy - 230)  # lob
@@ -4117,6 +4126,7 @@ class Game:
         self.respawn_x = 80.0    # last safe ground checkpoint
         self.weaponget = None    # weapon just won from a boss (Weapon Get banner)
         self.weaponget_t = 0.0
+        self.boss_weak_hint = 0.0  # "WEAKNESS!" cue when the weak weapon connects
         self.player._pit_death = False
         self.boss_intro = 0.0
         # MOLD-E companion drone (CHR_003) trails Ty
@@ -4128,10 +4138,13 @@ class Game:
         self.mira = Ally(self.player.x - 64)
         # allied auto-defense turrets (TWR_001) stationed on clear ground
         self.turrets = [Turret(880), Turret(1850)]
-        # pick-up weapons dropped through the level (Batch 4): a different one
-        # partway through each mission so Ty finds new gear as he pushes on
-        wid = WEAPON_ORDER[(self.mission - 1) % len(WEAPON_ORDER)]
+        # pick-up weapons dropped through the level (Batch 4): the FIRST is this
+        # boss's weakness weapon (so the "right tool" is always findable in the
+        # stage), the SECOND is a different piece of gear for variety.
+        wid = BOSS_WEAKNESS.get(self.mission, WEAPON_ORDER[0])
         wid2 = WEAPON_ORDER[self.mission % len(WEAPON_ORDER)]
+        if wid2 == wid:
+            wid2 = WEAPON_ORDER[(self.mission + 1) % len(WEAPON_ORDER)]
         self.weapons = [WeaponPickup(680, GROUND_Y - 60, wid),
                         WeaponPickup(1780, GROUND_Y - 60, wid2)]
         self.weapon_msg = ""
@@ -4349,10 +4362,20 @@ class Game:
                 g = getattr(sh, "grav", 0)
                 if g:
                     sh.vy += g * dt
-            # arcing ordnance (grenade) detonates when it reaches the ground
-            if getattr(sh, "explode_r", 0) and not sh.hostile and sh.y >= GROUND_Y - 4:
-                sh.dead = True
-                sh.boom = True
+            # arcing ordnance (grenade) detonates on the ground OR via a
+            # proximity fuse near the boss — so it bursts on an airborne boss
+            # (e.g. the hovering Spore Queen) instead of arcing harmlessly past.
+            if getattr(sh, "explode_r", 0) and not sh.hostile and not sh.dead:
+                if sh.y >= GROUND_Y - 4:
+                    sh.dead = True
+                    sh.boom = True
+                elif self.boss:
+                    bx, by, bw, bh = self.boss.rect()
+                    bcx, bcy = bx + bw / 2, by + bh / 2
+                    if (bcx - sh.x) ** 2 + (bcy - sh.y) ** 2 \
+                            <= (sh.explode_r + max(bw, bh) * 0.4) ** 2:
+                        sh.dead = True
+                        sh.boom = True
             if sh.hostile:
                 if overlap(*sh.rect(), *p.rect()):
                     if p.iframe <= 0 and p.dash_t <= 0:
@@ -4420,7 +4443,8 @@ class Game:
                         # tears into this one for double damage
                         if p.weapon and p.weapon == BOSS_WEAKNESS.get(self.mission):
                             dmg *= 2
-                            self.parts.spark(sh.x, sh.y, (255, 240, 150), 6, 220)
+                            self.boss_weak_hint = 1.1       # surface the WEAKNESS cue
+                            self.parts.spark(sh.x, sh.y, (255, 240, 150), 10, 300)
                         self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
                         if self.boss.weak_open > 0 and overlap(*sh.rect(), *self.boss.weak_rect()):
                             dmg *= 2
@@ -4536,6 +4560,7 @@ class Game:
                 self.snd.play("weapon")
         self.weapons = [wp for wp in self.weapons if not wp.got]
         self.weapon_msg_t = max(0.0, getattr(self, "weapon_msg_t", 0.0) - dt)
+        self.boss_weak_hint = max(0.0, getattr(self, "boss_weak_hint", 0.0) - dt)
         self.ready_t = max(0.0, getattr(self, "ready_t", 0.0) - dt)
 
         # supply crates + Batch 6 interactive objects: pick up / carry / throw /
@@ -4736,6 +4761,7 @@ class Game:
                 dmg = sh.dmg
                 if self.player.weapon == BOSS_WEAKNESS.get(self.mission):
                     dmg *= 2
+                    self.boss_weak_hint = 1.1
                 if self.boss.hurt(dmg, self.parts):
                     self._boss_defeated()
 
@@ -5342,6 +5368,12 @@ class Game:
             bh = self._mmx_gauge(bgx, bgy, max(0, self.boss.hp / self.boss.maxhp), pcol)
             nm = self.boss_f.render(self.boss.NAME, True, pcol)
             s.blit(nm, (WIDTH - 18 - nm.get_width(), bgy + bh + 6))
+            # WEAKNESS cue: pulses when the boss's weak weapon lands (2x damage)
+            if getattr(self, "boss_weak_hint", 0.0) > 0 \
+                    and int(self.boss_weak_hint * 10) % 2 == 0:
+                wk = self.boss_f.render("WEAKNESS!  2x DMG", True, (255, 236, 120))
+                s.blit(wk, (WIDTH - 18 - wk.get_width(),
+                            bgy + bh + 8 + nm.get_height()))
             if self.boss.weak_open > 0:
                 hint = {1: "WEAK POINT OPEN — hit the chest valve!",
                         2: "WEAK POINT OPEN — dash behind and hit the regulator!",
