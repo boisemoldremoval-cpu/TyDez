@@ -36,7 +36,11 @@ SKd = (196, 148, 108, 255)
 MET = (182, 206, 216, 255)       # buster metal light
 METd = (96, 128, 146, 255)       # buster metal dark
 NOZ = (120, 150, 164, 255)
-BOOT = (18, 86, 102, 255)
+BOOT = (22, 92, 108, 255)
+BOOTL = (54, 150, 168, 255)       # boot highlight
+A0 = (206, 255, 250, 255)         # armour rim (brightest)
+CORE = (176, 255, 248, 255)       # chest reactor core
+EYE = (120, 240, 255, 255)        # glowing goggle lens
 # generic
 RED = (232, 72, 66, 255)
 REDd = (150, 36, 40, 255)
@@ -114,18 +118,29 @@ def save(g, name, scale=SCALE):
 # --------------------------------------------------------------------------- #
 # TyGuy hero puppet (faces RIGHT; game mirrors for left)
 # --------------------------------------------------------------------------- #
+def _limb(g, x0, y0, x1, y1, c, cd, w=1):
+    """A thick shaded segment between two points (used for legs)."""
+    steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+    for i in range(steps + 1):
+        x = round(x0 + (x1 - x0) * i / steps)
+        y = round(y0 + (y1 - y0) * i / steps)
+        rect(g, x - w, y, x + w, y, c)
+        px(g, x + w, y, cd)            # right-edge shadow for volume
+        px(g, x - w, y, A2)            # left-edge light
+
+
 def leg(g, hipx, hipy, kneedx, footdx, lift=0):
-    """One leg from hip, bending to a boot. dx values shift knee/foot forward."""
+    """One leg: shaded thigh + shin bending to a chunky boot (not a stilt)."""
     foot_y = 39 - lift
     knee_y = (hipy + foot_y) // 2
-    # thigh
-    rect(g, hipx, hipy, hipx + kneedx, knee_y, A3)
-    # shin
-    rect(g, hipx + kneedx, knee_y, hipx + footdx, foot_y - 2, A3)
-    # boot
-    rect(g, hipx + footdx - 2, foot_y - 3, hipx + footdx + 3, foot_y, BOOT)
-    px(g, hipx + footdx + 3, foot_y, BOOT)
-    px(g, hipx + footdx + 4, foot_y, BOOT)
+    kneex, footx = hipx + kneedx, hipx + footdx
+    _limb(g, hipx, hipy, kneex, knee_y, A3, A4, w=1)         # thigh
+    _limb(g, kneex, knee_y, footx, foot_y - 3, A3, A4, w=1)  # shin
+    # chunky boot with a toe and a top highlight
+    rect(g, footx - 2, foot_y - 3, footx + 3, foot_y, BOOT)
+    rect(g, footx - 2, foot_y - 3, footx + 3, foot_y - 3, BOOTL)   # top light
+    rect(g, footx + 3, foot_y - 1, footx + 4, foot_y, BOOT)        # toe
+    px(g, footx - 2, foot_y, A4)                                    # heel shadow
 
 
 def buster_arm(g, sx, sy, ang, firing=False, color=None):
@@ -152,37 +167,60 @@ def buster_arm(g, sx, sy, ang, firing=False, color=None):
 
 
 def head(g, hx, hy, look=0):
-    # helmet dome
-    rect(g, hx + 1, hy, hx + 9, hy + 2, A2)
-    rect(g, hx, hy + 2, hx + 10, hy + 6, A2)
-    rect(g, hx + 1, hy, hx + 9, hy + 1, A1)          # top highlight
-    # helmet crest fin
-    rect(g, hx + 4, hy - 2, hx + 6, hy - 1, A1)
-    # side ear pod
+    # --- rounded helmet dome (corners clipped so it reads round, not boxy) ---
+    rect(g, hx + 2, hy, hx + 8, hy, A2)
+    rect(g, hx + 1, hy + 1, hx + 9, hy + 1, A2)
+    rect(g, hx, hy + 2, hx + 10, hy + 4, A2)         # widest band = the brim
+    rect(g, hx + 2, hy, hx + 5, hy + 1, A1)          # upper-left highlight
+    rect(g, hx + 1, hy + 2, hx + 2, hy + 3, A1)
+    rect(g, hx + 9, hy + 2, hx + 10, hy + 4, A3)     # right-side shadow
+    px(g, hx + 8, hy, A3)
+    # low crest ridge down the centre (not a floating cross)
+    px(g, hx + 5, hy - 1, A1); px(g, hx + 5, hy, A0)
+    # brim lip shadow over the eyes
+    rect(g, hx + 2, hy + 4, hx + 9, hy + 4, A4)
+    # side ear-pod with a status light
     rect(g, hx - 1, hy + 3, hx, hy + 5, A3)
-    disc(g, hx - 1, hy + 4, 1, YEL)
-    # face area (skin) under the brim
-    rect(g, hx + 3, hy + 5, hx + 9, hy + 9, SK)
-    rect(g, hx + 3, hy + 8, hx + 9, hy + 9, SKd)
-    # goggle visor across the eyes
-    rect(g, hx + 4 + look, hy + 5, hx + 9, hy + 6, VIS)
-    px(g, hx + 8, hy + 5, WHITE)
-    # respirator mask over nose/mouth
-    rect(g, hx + 5, hy + 7, hx + 9, hy + 9, MASK)
-    px(g, hx + 9, hy + 8, MASKL)
+    px(g, hx - 1, hy + 4, EYE); px(g, hx, hy + 4, A0)
+    # --- face: skin, a bright goggle visor band, a compact respirator ---
+    rect(g, hx + 3, hy + 5, hx + 9, hy + 9, SK)      # face base
+    rect(g, hx + 3, hy + 9, hx + 9, hy + 9, SKd)     # jaw shadow
+    # goggle band across the eyes: dark frame + glass + two glowing lenses
+    rect(g, hx + 3, hy + 5, hx + 9, hy + 5, A4)      # goggle frame
+    rect(g, hx + 3, hy + 6, hx + 9, hy + 6, VIS)     # visor glass
+    lx = hx + 4 + look
+    for ex in (lx, lx + 3):
+        px(g, ex, hy + 6, EYE); px(g, ex + 1, hy + 6, EYE)
+        px(g, ex, hy + 6, WHITE)                     # lens glint
+    px(g, lx + 2, hy + 6, A3)                         # bridge between lenses
+    # compact respirator on the lower jaw (light tech-grey, cheeks still show)
+    rect(g, hx + 4, hy + 8, hx + 8, hy + 8, MASKL)
+    rect(g, hx + 4, hy + 9, hx + 8, hy + 9, MASK)    # underside shadow
+    px(g, hx + 7, hy + 8, METd)                      # filter port
+    px(g, hx + 3, hy + 8, SK); px(g, hx + 9, hy + 8, SK)
 
 
 def torso(g, tx, ty, lean=0):
     # chest armour
-    rect(g, tx, ty, tx + 9, ty + 9, A2)
-    rect(g, tx + 1, ty, tx + 8, ty + 2, A1)          # collar highlight
-    rect(g, tx, ty + 7, tx + 9, ty + 9, A3)          # belly shadow
-    # chest core light (the "reactor")
-    disc(g, tx + 4, ty + 4, 2, A1)
-    disc(g, tx + 4, ty + 4, 1, VIS)
-    # back tank (sprayer canister)
+    rect(g, tx, ty + 1, tx + 9, ty + 9, A2)
+    rect(g, tx + 1, ty + 1, tx + 7, ty + 2, A1)      # upper-chest highlight
+    rect(g, tx + 8, ty + 2, tx + 9, ty + 9, A3)      # right-side shadow
+    rect(g, tx, ty + 7, tx + 9, ty + 7, A3)          # belly shade
+    # rounded shoulder pads for a stronger silhouette
+    disc(g, tx + 1, ty + 1, 2, A2); disc(g, tx + 1, ty, 1, A1)
+    disc(g, tx + 8, ty + 1, 2, A2); px(g, tx + 9, ty + 1, A3)
+    # collar / neck seal
+    rect(g, tx + 3, ty, tx + 6, ty, A3)
+    # chest reactor core (ringed glowing light)
+    disc(g, tx + 4, ty + 4, 2, A4)
+    disc(g, tx + 4, ty + 4, 1, CORE)
+    px(g, tx + 4, ty + 4, WHITE); px(g, tx + 3, ty + 3, A0)
+    # utility belt with buckle
+    rect(g, tx, ty + 8, tx + 9, ty + 9, A4)
+    px(g, tx + 4, ty + 8, YEL); px(g, tx + 5, ty + 8, YEL)
+    # back tank (sprayer canister) with a gauge
     rect(g, tx - 2, ty + 1, tx - 1, ty + 7, MET)
-    px(g, tx - 2, ty + 2, WHITE)
+    px(g, tx - 2, ty + 2, WHITE); px(g, tx - 1, ty + 5, METd)
 
 
 def hero_frame(state, f, nframes):
@@ -780,49 +818,78 @@ def medic_frame(state):
     TEAL = (72, 182, 182, 255)             # scrubs collar/undershirt
     GC = (74, 198, 112, 255)               # medic green cross
     PANT = (66, 92, 118, 255); SHOE = (38, 44, 54, 255)
+    TEALd = shade(TEAL, 0.72)
+    STH = (212, 216, 224, 255); STHd = (148, 154, 166, 255)   # stethoscope
+    COATl = (250, 253, 255, 255); BLUSH = (232, 158, 146, 255)
     hx, hy = 8, 3
     hipy = 26
     # legs
     if state == "mira_run":
-        rect(g, 10, hipy, 13, 36, PANT); rect(g, 15, hipy, 18, 33, PANT)
-        rect(g, 9, 36, 13, 37, SHOE); rect(g, 16, 32, 20, 34, SHOE)
+        rect(g, 10, hipy, 13, 36, PANT); rect(g, 15, hipy, 18, 34, PANT)
+        rect(g, 9, 36, 13, 37, SHOE); rect(g, 16, 34, 20, 36, SHOE)
     else:
         rect(g, 10, hipy, 12, 36, PANT); rect(g, 14, hipy, 16, 36, PANT)
+        px(g, 10, hipy, TEAL); px(g, 14, hipy, TEAL)           # pant highlight
         rect(g, 9, 36, 13, 37, SHOE); rect(g, 14, 36, 18, 37, SHOE)
-    # lab coat body
-    rect(g, 7, 15, 18, 27, COAT)
-    rect(g, 7, 24, 18, 27, COATd)
-    rect(g, 7, 15, 18, 16, TEAL)                       # collar
-    for yy in range(16, 27):                           # coat centre seam
-        px(g, 12, yy, COATd)
-    # green cross emblem on the chest
-    rect(g, 9, 18, 11, 22, GC); rect(g, 8, 19, 12, 21, GC)
-    px(g, 9, 19, WHITE)
-    # arms
+    # ---- lab coat over teal scrubs ----
+    rect(g, 7, 15, 18, 27, COAT)                        # coat base
+    rect(g, 7, 15, 8, 27, COATl)                        # left highlight edge
+    rect(g, 16, 16, 18, 27, COATd)                      # right-side shadow
+    rect(g, 7, 26, 18, 27, COATd)                       # hem shadow
+    # teal scrub collar + open-front V
+    rect(g, 8, 15, 17, 15, TEAL)
+    px(g, 11, 16, TEAL); px(g, 12, 16, TEAL); px(g, 12, 17, TEAL)
+    px(g, 10, 16, COATd); px(g, 13, 16, COATd)          # lapel folds
+    # stethoscope looped around the neck
+    px(g, 9, 16, STHd); px(g, 10, 17, STHd); px(g, 11, 18, STHd)
+    px(g, 14, 16, STHd); px(g, 13, 17, STHd)
+    disc(g, 12, 20, 1, STH); px(g, 12, 20, STHd)        # chest piece
+    # green medic cross badge (left chest)
+    px(g, 9, 20, GC); rect(g, 8, 21, 10, 21, GC); px(g, 9, 22, GC)
+    px(g, 8, 21, WHITE)
+    # buttons + pockets
+    px(g, 12, 23, COATd); px(g, 12, 25, COATd)
+    rect(g, 8, 24, 10, 26, COAT); px(g, 8, 24, COATd)
+    px(g, 9, 24, COATd); px(g, 10, 24, COATd)
+    rect(g, 14, 24, 16, 26, COATd)
+    # ---- arms (sleeves with teal cuffs) ----
     if state == "mira_heal":
         rect(g, 17, 13, 22, 15, COAT)                  # raised arm
-        disc(g, 24, 14, 2, GC); px(g, 26, 14, WHITE)   # healing emitter
-        rect(g, 6, 18, 8, 24, COAT)
+        rect(g, 21, 13, 22, 15, TEAL)                  # cuff
+        disc(g, 24, 14, 2, GC); disc(g, 24, 14, 1, (210, 255, 200, 255))
+        px(g, 26, 14, WHITE)                           # healing emitter
+        rect(g, 5, 18, 7, 25, COAT); rect(g, 5, 24, 7, 24, TEAL)
+        px(g, 6, 25, SK)
     else:
-        rect(g, 5, 17, 7, 24, COAT)                    # left arm down
-        rect(g, 17, 17, 19, 24, COAT)                  # right arm down
-        disc(g, 18, 24, 1, SK)
-    # head
+        rect(g, 5, 17, 7, 24, COAT); rect(g, 5, 23, 7, 23, TEAL)
+        px(g, 6, 24, SK)                               # left hand
+        rect(g, 17, 17, 19, 24, COATd); rect(g, 17, 23, 19, 23, TEALd)
+        px(g, 18, 24, SK)                              # right hand
+    # ---- head ----
     rect(g, hx + 1, hy + 2, hx + 9, hy + 9, SK)        # face
     rect(g, hx + 1, hy + 8, hx + 9, hy + 9, SKd)       # jaw shadow
-    # hair framing the face + a short ponytail at the back
+    # hair: rounded crown, side locks, ponytail, highlight
     rect(g, hx, hy, hx + 10, hy + 2, HAIR)
-    rect(g, hx, hy + 1, hx + 1, hy + 8, HAIR)
-    rect(g, hx + 9, hy + 1, hx + 10, hy + 6, HAIR)
-    rect(g, hx + 1, hy, hx + 8, hy, HAIRl)
-    rect(g, hx + 10, hy + 2, hx + 11, hy + 5, HAIR)    # ponytail
+    rect(g, hx, hy + 2, hx + 1, hy + 7, HAIR)          # left lock
+    rect(g, hx + 9, hy + 2, hx + 10, hy + 6, HAIR)     # right lock
+    rect(g, hx + 10, hy + 2, hx + 11, hy + 6, HAIR)    # ponytail
+    px(g, hx + 11, hy + 3, HAIR); px(g, hx + 11, hy + 4, HAIR)
+    rect(g, hx + 2, hy, hx + 7, hy, HAIRl)             # crown highlight
+    px(g, hx + 1, hy + 1, HAIRl)
+    px(g, hx, hy, T); px(g, hx + 9, hy, T)             # clip corners (round)
+    rect(g, hx + 1, hy + 2, hx + 2, hy + 2, HAIR)      # bangs
+    rect(g, hx + 7, hy + 2, hx + 8, hy + 2, HAIR)
     # medic headband + cross
-    rect(g, hx + 1, hy + 3, hx + 9, hy + 4, WHITE)
-    rect(g, hx + 4, hy + 3, hx + 6, hy + 4, GC)
-    # face: eyes + smile
-    px(g, hx + 4, hy + 6, OUT_); px(g, hx + 7, hy + 6, OUT_)
-    px(g, hx + 4, hy + 5, VIS); px(g, hx + 7, hy + 5, VIS)
-    px(g, hx + 5, hy + 8, SKd); px(g, hx + 6, hy + 8, SKd)
+    rect(g, hx + 1, hy + 3, hx + 8, hy + 3, WHITE)
+    px(g, hx + 4, hy + 3, GC); rect(g, hx + 3, hy + 2, hx + 5, hy + 2, T)
+    px(g, hx + 4, hy + 2, GC)                          # tiny cross tip
+    # face: eyes, brows, smile, blush
+    px(g, hx + 3, hy + 5, HAIR); px(g, hx + 7, hy + 5, HAIR)   # brows
+    px(g, hx + 3, hy + 6, WHITE); px(g, hx + 4, hy + 6, OUT_)  # left eye
+    px(g, hx + 6, hy + 6, WHITE); px(g, hx + 7, hy + 6, OUT_)  # right eye
+    px(g, hx + 2, hy + 7, BLUSH); px(g, hx + 8, hy + 7, BLUSH)
+    px(g, hx + 4, hy + 8, SKd); px(g, hx + 5, hy + 8, (196, 120, 110, 255))
+    px(g, hx + 6, hy + 8, SKd)                         # smile
     top_rim(g, (255, 250, 245, 255), 0.4)
     outline(g, col=(26, 28, 40, 255))
     return g
@@ -831,6 +898,116 @@ def medic_frame(state):
 def gen_ally():
     for state in ("mira", "mira_run", "mira_heal"):
         save(medic_frame(state), state)
+
+
+# --------------------------------------------------------------------------- #
+# HQ cast — one generic human puppet, configured per NPC
+# --------------------------------------------------------------------------- #
+def person(skin, skind, hair, hairl, top, topd, pant, accent,
+           hat="none", hatcol=None, pose="idle", prop=None):
+    """A standing HQ character: configurable skin / hair / jacket / headgear."""
+    g = canvas(38, 26)
+    SHOE = (40, 44, 54, 255)
+    hx, hy = 8, 3
+    hipy = 26
+    # legs + shoes
+    rect(g, 10, hipy, 12, 36, pant); rect(g, 14, hipy, 16, 36, pant)
+    px(g, 10, hipy, shade(pant, 1.3)); px(g, 14, hipy, shade(pant, 1.3))
+    rect(g, 9, 36, 13, 37, SHOE); rect(g, 14, 36, 18, 37, SHOE)
+    # jacket / torso
+    rect(g, 7, 15, 18, 27, top)
+    rect(g, 7, 15, 8, 27, shade(top, 1.22))        # left highlight
+    rect(g, 16, 16, 18, 27, topd)                  # right shadow
+    rect(g, 7, 26, 18, 27, topd)                   # hem
+    rect(g, 8, 15, 17, 15, shade(top, 1.12))       # collar
+    for yy in (18, 21, 24):                         # button seam
+        px(g, 12, yy, topd)
+    rect(g, 7, 15, 9, 16, accent); rect(g, 16, 15, 18, 16, accent)   # epaulettes
+    px(g, 9, 19, accent); rect(g, 8, 20, 10, 20, accent); px(g, 9, 21, accent)  # badge
+    # arms
+    if pose == "salute":
+        rect(g, 16, 11, 18, 15, top); px(g, 17, 10, skin)      # hand to brow
+        rect(g, 5, 17, 7, 24, top); px(g, 6, 24, skin)
+    elif pose == "cross":
+        rect(g, 6, 19, 11, 21, top); rect(g, 12, 19, 18, 21, topd)
+        px(g, 6, 20, skin); px(g, 17, 20, skin)
+    else:
+        rect(g, 5, 17, 7, 24, top); rect(g, 17, 17, 19, 24, topd)
+        px(g, 6, 24, skin); px(g, 18, 24, skin)
+    if prop == "wrench":
+        wr = (176, 182, 192, 255)
+        rect(g, 18, 22, 21, 23, wr); rect(g, 20, 20, 21, 24, wr); px(g, 21, 20, (120, 128, 140, 255))
+    # head + face
+    rect(g, hx + 1, hy + 2, hx + 9, hy + 9, skin)
+    rect(g, hx + 1, hy + 8, hx + 9, hy + 9, skind)
+    rect(g, hx, hy, hx + 10, hy + 2, hair)
+    rect(g, hx, hy + 2, hx + 1, hy + 6, hair); rect(g, hx + 9, hy + 2, hx + 10, hy + 6, hair)
+    rect(g, hx + 2, hy, hx + 7, hy, hairl)
+    px(g, hx, hy, T); px(g, hx + 9, hy, T)
+    px(g, hx + 3, hy + 5, hair); px(g, hx + 7, hy + 5, hair)        # brows
+    px(g, hx + 3, hy + 6, WHITE); px(g, hx + 4, hy + 6, OUT_)
+    px(g, hx + 6, hy + 6, WHITE); px(g, hx + 7, hy + 6, OUT_)
+    px(g, hx + 5, hy + 8, skind)                                    # mouth
+    # headgear
+    if hat == "cap":                                               # peaked cap
+        rect(g, hx + 1, hy - 1, hx + 8, hy + 1, hatcol)
+        rect(g, hx - 1, hy + 1, hx + 9, hy + 1, shade(hatcol, 0.7))  # brim
+        rect(g, hx + 2, hy - 1, hx + 6, hy - 1, shade(hatcol, 1.25))
+        px(g, hx + 4, hy, accent); px(g, hx + 5, hy, accent)        # badge
+    elif hat == "hardhat":
+        rect(g, hx + 1, hy - 1, hx + 8, hy + 1, hatcol)
+        rect(g, hx, hy + 1, hx + 9, hy + 1, shade(hatcol, 0.78))
+        rect(g, hx + 2, hy - 1, hx + 6, hy - 1, shade(hatcol, 1.22))
+        px(g, hx + 4, hy - 2, shade(hatcol, 0.7))                   # crest ridge
+    elif hat == "goggles":
+        rect(g, hx + 2, hy + 4, hx + 8, hy + 4, (110, 150, 162, 255))
+        px(g, hx + 3, hy + 4, VIS); px(g, hx + 7, hy + 4, VIS)
+    top_rim(g, (255, 250, 245, 255), 0.34)
+    outline(g, col=(24, 26, 36, 255))
+    return g
+
+
+def gen_purcore():
+    """The Purification Core — a glowing device, not a person."""
+    g = canvas(40, 40)
+    cx, cy = 20, 20
+    disc(g, cx, cy, 15, (58, 78, 94, 255))        # outer frame
+    disc(g, cx, cy, 13, (34, 50, 60, 255))
+    R = ramp((70, 210, 180), 6)                   # teal core ramp
+    disc(g, cx, cy, 9, R[1]); disc(g, cx, cy, 8, R[2])
+    disc(g, cx, cy, 6, R[3]); disc(g, cx, cy, 4, R[4])
+    disc(g, cx, cy, 2, R[5]); px(g, cx - 1, cy - 1, WHITE)
+    for a in range(0, 360, 45):                    # frame bolts
+        bx = int(cx + math.cos(math.radians(a)) * 14)
+        by = int(cy + math.sin(math.radians(a)) * 14)
+        px(g, bx, by, (150, 170, 184, 255))
+    outline(g, col=(18, 26, 32, 255))
+    return g
+
+
+def gen_npcs():
+    SK = (240, 196, 150, 255); SKd = (196, 148, 108, 255)
+    # Commander Ellis — olive-uniform officer, peaked cap, saluting
+    save(person(SK, SKd, (74, 62, 48, 255), (116, 98, 72, 255),
+                (86, 98, 64, 255), (54, 64, 40, 255), (46, 54, 34, 255),
+                (214, 184, 92, 255), hat="cap", hatcol=(76, 86, 56, 255),
+                pose="salute"), "ellis")
+    # Captain Rex — navy squad captain (two idle poses)
+    rex_args = ((236, 188, 150, 255), (196, 150, 110, 255), (46, 42, 40, 255),
+                (92, 82, 72, 255), (44, 72, 106, 255), (28, 46, 74, 255),
+                (30, 36, 48, 255), (120, 200, 212, 255))
+    save(person(*rex_args, pose="idle"), "rex")
+    save(person(*rex_args, pose="cross"), "rex_2")
+    # Engineer — orange jumpsuit, hard hat, wrench
+    save(person((234, 180, 140, 255), (190, 140, 104, 255), (60, 44, 34, 255),
+                (98, 74, 54, 255), (216, 138, 60, 255), (158, 96, 40, 255),
+                (60, 54, 48, 255), (250, 214, 92, 255), hat="hardhat",
+                hatcol=(240, 200, 70, 255), prop="wrench"), "engineer")
+    # Field Medic (secondary) — dark-haired medic in a white coat
+    save(person((228, 176, 138, 255), (188, 138, 102, 255), (40, 32, 28, 255),
+                (80, 66, 54, 255), (238, 246, 250, 255), (184, 202, 212, 255),
+                (66, 92, 118, 255), (74, 198, 112, 255), hat="goggles"), "medic")
+    save(gen_purcore(), "purcore")
 
 
 # --------------------------------------------------------------------------- #
@@ -899,6 +1076,7 @@ if __name__ == "__main__":
     gen_enemies()
     gen_bosses()
     gen_ally()
+    gen_npcs()
     gen_items()
     import glob as _g
     print("wrote", len(_g.glob(os.path.join(OUT, "*.png"))), "PNGs to", OUT)
