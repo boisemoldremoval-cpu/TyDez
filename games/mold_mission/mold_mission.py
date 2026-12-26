@@ -3737,11 +3737,16 @@ class Game:
         if self.assets.has(key):
             return pygame.transform.smoothscale(
                 self.assets.imgs[key], (WIDTH, HEIGHT)).convert()
+        # Missions 3-5 have no commissioned background image, so paint a full
+        # themed, atmospheric backdrop in code (attic / crawlspace / lab) to
+        # match the depth of the Mission 1-2 art rather than a flat gradient.
+        painter = {3: self._bg_attic, 4: self._bg_crawlspace,
+                   5: self._bg_lab}.get(mission)
+        if painter:
+            return painter()
         top, bot = {1: ((26, 40, 38), (12, 20, 22)),
-                    2: ((20, 34, 44), (8, 16, 22)),
-                    3: ((44, 40, 34), (20, 16, 14)),
-                    4: ((30, 24, 20), (10, 8, 8)),
-                    5: ((30, 30, 46), (12, 12, 22))}[mission]
+                    2: ((20, 34, 44), (8, 16, 22))}.get(
+                        mission, ((28, 30, 40), (10, 11, 18)))
         bg = pygame.Surface((WIDTH, HEIGHT))
         for y in range(HEIGHT):
             f = y / HEIGHT
@@ -3752,12 +3757,175 @@ class Game:
                 pygame.draw.line(bg, (30, 52, 62), (gx, 0), (gx, HEIGHT))
             for gy in range(0, HEIGHT, 64):
                 pygame.draw.line(bg, (30, 52, 62), (0, gy), (WIDTH, gy))
-        elif mission == 3:    # sunbeams through broken roof
-            for bx in range(120, WIDTH, 240):
-                beam = pygame.Surface((160, HEIGHT), pygame.SRCALPHA)
-                pygame.draw.polygon(beam, (*C_SUN, 22),
-                                    [(40, 0), (120, 0), (160, HEIGHT), (0, HEIGHT)])
-                bg.blit(beam, (bx, 0))
+        return bg
+
+    # ---- procedural themed backdrops (missions 3-5) -----------------------
+    def _vgrad(self, w, h, top, bot):
+        """Vertical top->bottom gradient Surface."""
+        g = pygame.Surface((w, h))
+        for y in range(h):
+            f = y / h
+            pygame.draw.line(g, [int(a + (b - a) * f) for a, b in zip(top, bot)],
+                             (0, y), (w, y))
+        return g
+
+    def _vignette(self, surf, edge=150, band=0.34):
+        """Darken the frame edges for depth (cheap 4-sided falloff)."""
+        w, h = surf.get_size()
+        bw, bh = int(w * band), int(h * band)
+        for x in range(bw):                       # left / right
+            a = int(edge * (1 - x / bw) ** 1.7)
+            col = (0, 0, 0, a)
+            ln = pygame.Surface((1, h), pygame.SRCALPHA); ln.fill(col)
+            surf.blit(ln, (x, 0)); surf.blit(ln, (w - 1 - x, 0))
+        for y in range(bh):                       # top / bottom
+            a = int(edge * (1 - y / bh) ** 1.7)
+            col = (0, 0, 0, a)
+            ln = pygame.Surface((w, 1), pygame.SRCALPHA); ln.fill(col)
+            surf.blit(ln, (0, y)); surf.blit(ln, (0, h - 1 - y))
+
+    def _mold_patch(self, bg, x, y, r, base=(50, 66, 34), core=(70, 96, 44)):
+        st = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        pygame.draw.circle(st, (*base, 80), (r, r), r)
+        pygame.draw.circle(st, (*core, 60), (r, r), int(r * 0.58))
+        bg.blit(st, (x - r, y - r))
+
+    def _bg_attic(self):
+        import random as _r
+        rng = _r.Random(3); W, H = WIDTH, HEIGHT
+        bg = self._vgrad(W, H, (52, 44, 34), (22, 17, 13))
+        # back-wall vertical plank siding
+        for x in range(0, W, 46):
+            pygame.draw.line(bg, (18, 14, 10), (x, 0), (x, H), 2)
+            pygame.draw.line(bg, (66, 55, 40), (x + 2, 0), (x + 2, H), 1)
+        for y in range(40, H, 118):               # faint horizontal seams
+            pygame.draw.line(bg, (60, 50, 36), (0, y), (W, y), 1)
+        # gable roofline rising to an off-screen apex
+        pygame.draw.line(bg, (28, 22, 16), (0, 190), (W // 2, -20), 7)
+        pygame.draw.line(bg, (28, 22, 16), (W, 190), (W // 2, -20), 7)
+        # diagonal rafters receding
+        for i in range(-2, 9):
+            x0 = i * 150
+            pygame.draw.line(bg, (44, 36, 26), (x0, 0), (x0 + 250, H), 10)
+            pygame.draw.line(bg, (66, 54, 40), (x0, 0), (x0 + 250, H), 2)
+        # louvered gable vent letting dim daylight in
+        vx, vy = W // 2 - 42, 64
+        pygame.draw.rect(bg, (18, 14, 10), (vx, vy, 84, 62))
+        for ly in range(vy + 7, vy + 60, 10):
+            pygame.draw.line(bg, (128, 150, 118), (vx + 7, ly), (vx + 77, ly), 3)
+        glow(bg, W // 2, vy + 32, 70, (150, 176, 132), strength=42)
+        # sunbeams through the slats
+        for bx in range(120, W, 240):
+            beam = pygame.Surface((160, H), pygame.SRCALPHA)
+            pygame.draw.polygon(beam, (*C_SUN, 20),
+                                [(40, 0), (120, 0), (160, H), (0, H)])
+            bg.blit(beam, (bx, 0))
+        # dusty insulation batts tucked between rafters
+        for _ in range(4):
+            bx, by = rng.randint(50, W - 150), rng.randint(130, H - 210)
+            pygame.draw.rect(bg, (116, 92, 94), (bx, by, 120, 38), border_radius=8)
+            pygame.draw.rect(bg, (86, 66, 68), (bx, by, 120, 38), 2, border_radius=8)
+        # mold creeping on the wall
+        for _ in range(16):
+            self._mold_patch(bg, rng.randint(0, W), rng.randint(H // 2, H),
+                             rng.randint(10, 32), (48, 58, 30), (66, 86, 40))
+        self._vignette(bg, 150, 0.34)
+        return bg
+
+    def _bg_crawlspace(self):
+        import random as _r
+        rng = _r.Random(4); W, H = WIDTH, HEIGHT
+        bg = self._vgrad(W, H, (30, 26, 21), (8, 7, 6))
+        # overhead floor joists (we are UNDER the house)
+        for jy in range(-6, 72, 26):
+            pygame.draw.rect(bg, (40, 32, 24), (0, jy, W, 16))
+            pygame.draw.rect(bg, (58, 46, 34), (0, jy, W, 3))
+        for jx in range(40, W, 120):              # cross hangers
+            pygame.draw.rect(bg, (34, 27, 20), (jx, 0, 14, 92))
+        # masonry support piers receding
+        for i in range(5):
+            px = 90 + i * 205 + rng.randint(-18, 18); pw = 46
+            ptop = rng.randint(130, 200)
+            pygame.draw.rect(bg, (46, 42, 38), (px, ptop, pw, H - ptop))
+            pygame.draw.rect(bg, (60, 56, 50), (px, ptop, pw, 6))
+            for by in range(ptop + 16, H, 22):    # brick courses
+                pygame.draw.line(bg, (28, 25, 22), (px, by), (px + pw, by), 2)
+        # low overhead pipe runs
+        for i in range(3):
+            py = 82 + i * 18; dy = rng.randint(-10, 10)
+            pygame.draw.line(bg, (54, 50, 44), (0, py), (W, py + dy), 7)
+            pygame.draw.line(bg, (76, 72, 64), (0, py - 2), (W, py - 2 + dy), 2)
+        # mold colonies on the foundation
+        for _ in range(18):
+            self._mold_patch(bg, rng.randint(0, W), rng.randint(H // 3, H),
+                             rng.randint(8, 26))
+        # standing water band with faint reflections
+        water = pygame.Surface((W, 72), pygame.SRCALPHA)
+        water.fill((18, 28, 32, 130))
+        for _ in range(34):
+            wx = rng.randint(0, W)
+            pygame.draw.line(water, (80, 110, 120, 55),
+                             (wx, rng.randint(4, 62)),
+                             (wx + rng.randint(8, 30), rng.randint(4, 62)), 1)
+        bg.blit(water, (0, H - 72))
+        # a dim utility bulb
+        glow(bg, int(W * 0.7), 92, 72, (210, 188, 128), strength=52)
+        pygame.draw.circle(bg, (235, 214, 150), (int(W * 0.7), 92), 5)
+        self._vignette(bg, 172, 0.38)
+        return bg
+
+    def _bg_lab(self):
+        import random as _r
+        rng = _r.Random(5); W, H = WIDTH, HEIGHT
+        bg = self._vgrad(W, H, (26, 27, 46), (9, 9, 18))
+        for x in range(0, W, 80):                 # panel grid
+            pygame.draw.line(bg, (38, 40, 66), (x, 0), (x, H), 1)
+        for y in range(0, H, 80):
+            pygame.draw.line(bg, (38, 40, 66), (0, y), (W, y), 1)
+        # server consoles with screens + indicator LEDs
+        for i in range(6):
+            rx = 40 + i * 162 + rng.randint(-10, 10); rw = 120
+            rtop = rng.randint(150, 228)
+            pygame.draw.rect(bg, (22, 24, 38), (rx, rtop, rw, H - rtop))
+            pygame.draw.rect(bg, (46, 50, 78), (rx, rtop, rw, 5))
+            pygame.draw.rect(bg, (28, 56, 66), (rx + 16, rtop + 18, rw - 32, 46))
+            pygame.draw.rect(bg, (70, 160, 180), (rx + 16, rtop + 18, rw - 32, 46), 1)
+            for sy in range(rtop + 24, rtop + 60, 6):
+                pygame.draw.line(bg, (58, 136, 156), (rx + 22, sy), (rx + rw - 22, sy), 1)
+            for _ in range(rng.randint(4, 8)):
+                lx = rx + 10 + rng.randint(0, rw - 20); ly = rtop + 72 + rng.randint(0, 40)
+                col = rng.choice([(90, 220, 160), (90, 180, 230), (230, 180, 90)])
+                pygame.draw.rect(bg, col, (lx, ly, 6, 3))
+        # containment tanks with glowing mold cultures
+        for i in range(3):
+            tx = 130 + i * 320 + rng.randint(-20, 20)
+            ty = rng.randint(200, 256); tw, th = 56, 150
+            pygame.draw.rect(bg, (30, 40, 50), (tx, ty, tw, th), border_radius=18)
+            gc = rng.choice([(90, 220, 120), (120, 220, 180), (180, 140, 230)])
+            inner = pygame.Surface((tw, th), pygame.SRCALPHA)
+            pygame.draw.ellipse(inner, (*gc, 70), (6, th // 2, tw - 12, th // 2 - 8))
+            bg.blit(inner, (tx, ty))
+            glow(bg, tx + tw // 2, ty + int(th * 0.72), 44, gc, strength=54)
+            pygame.draw.rect(bg, (70, 90, 110), (tx, ty, tw, th), 2, border_radius=18)
+            pygame.draw.rect(bg, (90, 120, 140), (tx - 6, ty - 8, tw + 12, 12),
+                             border_radius=4)
+        # hazard chevrons
+        for _ in range(2):
+            hx = rng.randint(60, W - 160); hy = rng.randint(92, 150)
+            for k in range(5):
+                c = (200, 180, 40) if k % 2 == 0 else (28, 28, 28)
+                pygame.draw.polygon(bg, c, [(hx + k * 16, hy), (hx + k * 16 + 10, hy),
+                                            (hx + k * 16 + 20, hy + 22),
+                                            (hx + k * 16 + 10, hy + 22)])
+        # overhead light bars + conduits
+        for _ in range(3):
+            lx = rng.randint(80, W - 180)
+            pygame.draw.rect(bg, (184, 202, 230), (lx, 30, 120, 6))
+            glow(bg, lx + 60, 40, 72, (160, 190, 230), strength=40)
+        for i in range(3):
+            py = 70 + i * 22
+            pygame.draw.line(bg, (50, 54, 82), (0, py), (W, py + rng.randint(-8, 8)), 5)
+        self._vignette(bg, 150, 0.34)
         return bg
 
     def reset(self):
