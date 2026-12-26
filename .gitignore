@@ -16,3 +16,7 @@ cartoon2d.mp4
 
 # third-party installed skills
 .agents/
+
+# keep the games' drop-in art folders (overrides the generic assets/ rule)
+!games/*/assets/
+!games/*/assets/**
