@@ -321,7 +321,7 @@ ASSET_NAMES = (
                "wpn_disinfect", "wpn_uvcannon", "wpn_fogger",
                "wpn_sealant", "wpn_grenade",
                "prop_generator", "prop_station", "prop_vent", "prop_fusebox",
-               "prop_panel", "prop_bench")
+               "prop_panel", "prop_bench", "crate")
 
 
 def split_asset(path, parts=2, dest_dirs=None):
@@ -2345,8 +2345,12 @@ class Crate:
         if self.y > HEIGHT + 80:
             self.dead = True
 
-    def draw(self, s, cam, t):
+    def draw(self, s, cam, t, assets=None):
         sx, yy = self.x - cam, self.y
+        if assets is not None and assets.has("crate"):
+            assets.blit_fit(s, "crate", sx + self.w / 2, yy + self.h / 2,
+                            self.w, self.h)
+            return
         orrect(s, (sx, yy, self.w, self.h), (92, 70, 44), radius=3)
         orrect(s, (sx + 3, yy + 3, self.w - 6, self.h - 6), (120, 92, 58), radius=2)
         pygame.draw.line(s, (60, 46, 30),
@@ -5080,12 +5084,12 @@ class Game:
         # rides in his hands and is drawn in front after the player
         for cr in getattr(self, "crates", []):
             if not cr.carried:
-                cr.draw(s, cam, t)
+                cr.draw(s, cam, t, self.assets)
         self.mira.draw(s, cam, self.assets, t, self.player)
         self.player.draw(s, cam, self.assets, t)
         for cr in getattr(self, "crates", []):
             if cr.carried:
-                cr.draw(s, cam, t)
+                cr.draw(s, cam, t, self.assets)
         for sh in self.shots:
             sh.draw(s, cam, self.assets)
         self.parts.draw(s, cam)

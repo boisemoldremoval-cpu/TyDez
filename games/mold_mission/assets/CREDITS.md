@@ -48,3 +48,9 @@ All other character, boss and environment art in assets/ is the project's own.
 - Coin pickup: Kenney "coinGold" (Platformer Pack Redux).
 - Ladders: Kenney "ladderMid" tile, repeated down each ladder column.
 - License: CC0 1.0.
+
+## Turrets, crates, weapon pickups, core — Kenney CC0
+- Ally turrets: Kenney "spinner"; supply crates: Kenney "boxCrate";
+  weapon pickups: Kenney gems (blue/green/yellow/red) + item box;
+  purification core: Kenney "gemGreen".
+- License: CC0 1.0.
