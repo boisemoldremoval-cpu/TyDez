@@ -639,6 +639,7 @@ ENEMY_ASSET = {
     "sporedrifter": "sporedrifter", "toxicslime": "toxicslime",
     "fungusbrute": "fungusbrute", "sporeturret": "sporeturret",
     "corruptcyst": "corruptcyst",
+    "shroomling": "shroomling",
 }
 
 # ---- Animated-character framework -----------------------------------------
@@ -664,6 +665,13 @@ ANIMATED_CFG = {
     "micromold": dict(w=28, h=26, hp=2, dmg=3, walk=120, run=172, far=340,
                       hop_v=285, hop_cd=(1.2, 2.6), enrage_hp=1, corrode=True,
                       atk=dict(rng=(44, 260), cd=(2.6, 4.2), spd=175, dmg=2)),
+    # Shroomling — a fully-animated grounded walker built from a CC0 sprite pack
+    # (OpenGameArt "Animated Mushroom Monster", CC0; see assets/CREDITS.md). Idle
+    # + 6-frame walk + hurt + death-splat frames drive the shared animated-enemy
+    # machinery. Contact damage only (no hop, no ranged shot) — an easy minion,
+    # so dropping it into a stage never affects --selftest winnability.
+    "shroomling": dict(w=30, h=30, hp=3, dmg=4, walk=66, run=104, far=300,
+                       hop_v=0, hop_cd=(2.0, 4.0), atk=None),
 }
 ANIMATED_ENEMIES = tuple(ANIMATED_CFG)
 
@@ -3366,6 +3374,10 @@ def build_level(mission=1):
             Enemy("sporebot", 2350, GROUND_Y - 40),
             Enemy("moldbat", 1150, 280), Enemy("moldbat", 1750, 260),
             Enemy("moldbat", 2200, 280),
+            # CC0 repository-sourced, fully-animated minions (see assets/CREDITS.md)
+            Enemy("shroomling", 820, GROUND_Y - 30),
+            Enemy("shroomling", 1500, GROUND_Y - 30),
+            Enemy("shroomling", 2050, GROUND_Y - 30),
         ]
     elif mission == 2:  # Level 2 — Bathroom: vertical, steam vents, new roster
         for (x, y, w) in [(300, 400, 120), (520, 300, 120), (760, 210, 130),
