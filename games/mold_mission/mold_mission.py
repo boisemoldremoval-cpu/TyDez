@@ -1823,7 +1823,10 @@ class ShowerBeast:
         if self.slam > 0:
             pygame.draw.rect(s, C_WATER, (0, GROUND_Y - 4, WIDTH, 4))
         bkey = "boss2"
-        if self.weak_open > 0 and assets.has("boss2_hurt"):
+        if (getattr(self, "slam", 0) > 0 or getattr(self, "charge_t", 0) > 0) \
+                and assets.has("boss2_attack"):
+            bkey = "boss2_attack"  # lunge/slam: jaws gape, fins flare
+        elif self.weak_open > 0 and assets.has("boss2_hurt"):
             bkey = "boss2_hurt"    # phase-shift glow while the core is exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
@@ -1882,6 +1885,7 @@ class SporeQueen:
         self.weak_open = 0.0
         self.summon_t = 3.0
         self.slam = 0.0
+        self.atk_pose = 0.0      # brief attack-pose window after a spore volley
         self.dead = False
         self.bob = 0.0
 
@@ -1900,6 +1904,7 @@ class SporeQueen:
         self.t += dt
         self.hit = max(0.0, self.hit - dt)
         self.weak_open = max(0.0, self.weak_open - dt)
+        self.atk_pose = max(0.0, self.atk_pose - dt)
         ph = self.phase()
         self.bob = math.sin(self.t * 1.8) * 16
         self.x += (self.home_x - self.x) * min(1.0, dt * 1.5)
@@ -1917,6 +1922,7 @@ class SporeQueen:
                 sh.vy = math.sin(ang) * sp
                 shots.append(sh)
             self.weak_open = 1.8                    # wind channel exposes the core
+            self.atk_pose = 0.4                     # stinger-thrust pose on the volley
             parts.spark(mx, my, C_TOXIC, 6, 120)
         # summons: mites (P1+), hawks (P2+)
         self.summon_t -= dt
@@ -1946,7 +1952,9 @@ class SporeQueen:
         cx, cy = x + self.w / 2, y + self.h / 2
         glow(s, cx, cy, self.w * 0.6, (150, 130, 60), 70)
         bkey = "boss3"
-        if self.weak_open > 0 and assets.has("boss3_hurt"):
+        if getattr(self, "atk_pose", 0) > 0 and assets.has("boss3_attack"):
+            bkey = "boss3_attack"  # stinger thrust, wings flared on the volley
+        elif self.weak_open > 0 and assets.has("boss3_hurt"):
             bkey = "boss3_hurt"
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
@@ -2069,7 +2077,9 @@ class CrawlorBoss:
         if self.slam > 0:
             pygame.draw.rect(s, C_MUD, (0, GROUND_Y - 4, WIDTH, 4))
         bkey = "boss4"
-        if self.weak_open > 0 and assets.has("boss4_hurt"):
+        if getattr(self, "slam", 0) > 0 and assets.has("boss4_attack"):
+            bkey = "boss4_attack"  # rears up, fangs bared, legs spread
+        elif self.weak_open > 0 and assets.has("boss4_hurt"):
             bkey = "boss4_hurt"    # roaring maw while the cores are exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
@@ -2190,7 +2200,9 @@ class MoldiusPrime:
         if self.slam > 0:
             pygame.draw.rect(s, C_PRIME, (0, GROUND_Y - 4, WIDTH, 4))
         bkey = "boss5"
-        if self.weak_open > 0 and assets.has("boss5_hurt"):
+        if getattr(self, "slam", 0) > 0 and assets.has("boss5_attack"):
+            bkey = "boss5_attack"   # core flares, tendrils lash, shriek
+        elif self.weak_open > 0 and assets.has("boss5_hurt"):
             bkey = "boss5_hurt"     # rears into enrage while the core is exposed
         if assets.has(bkey):
             assets.blit_char(s, bkey, cx, cy + self.h / 2, self.h * BOSS_H,
