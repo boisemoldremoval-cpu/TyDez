@@ -43,3 +43,8 @@ All other character, boss and environment art in assets/ is the project's own.
   characters (beige/green/pink/blue/yellow).
 - Molde (antagonist HUD face): Kenney ghost.
 - License: CC0 1.0.
+
+## Coins + ladders — Kenney CC0
+- Coin pickup: Kenney "coinGold" (Platformer Pack Redux).
+- Ladders: Kenney "ladderMid" tile, repeated down each ladder column.
+- License: CC0 1.0.

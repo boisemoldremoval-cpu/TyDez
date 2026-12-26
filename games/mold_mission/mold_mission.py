@@ -4860,6 +4860,25 @@ class Game:
             cache[mission] = (top, body, TS)
         return cache[mission]
 
+    def _ladder_seg(self, iw):
+        """Cached Kenney ladder tile scaled to the ladder width (square segment),
+        repeated vertically by the draw. None if the art isn't present."""
+        cache = self.__dict__.setdefault("_ladcache", {})
+        if "raw" not in cache:
+            raw = None
+            for folder in self.assets.folders:
+                p = os.path.join(folder, "ladder.png")
+                if os.path.exists(p):
+                    raw = pygame.image.load(p).convert_alpha()
+                    break
+            cache["raw"] = raw
+        if cache["raw"] is None:
+            return None
+        iw = max(4, iw)
+        if iw not in cache:
+            cache[iw] = pygame.transform.smoothscale(cache["raw"], (iw, iw))
+        return cache[iw]
+
     def _draw_tile(self, sx, y, w, h, mission):
         """Terrain tile laid from Kenney ground art (grass/stone/dirt), themed
         per mission; a grass-cap row on top, body tiles below, world-stable."""
@@ -4944,18 +4963,29 @@ class Game:
             if sx + w < 0 or sx > WIDTH:
                 continue
             self._draw_tile(sx, y, w, h, self.mission)
-        # ladders (Mega Man): two rails + rungs
+        # ladders — Kenney ladder tile repeated down the column (falls back to
+        # the drawn rails+rungs if the art is missing)
         for (lx, ly, lw, lh) in self.ladders:
             sx = lx - cam
             if sx + lw < 0 or sx > WIDTH:
                 continue
-            # warm metal/wood tone so Ty's climb pose (which carries its own
-            # ladder grip) blends onto it
-            pygame.draw.rect(s, (120, 108, 74), (int(sx), int(ly), 4, int(lh)))
-            pygame.draw.rect(s, (120, 108, 74), (int(sx + lw - 4), int(ly), 4, int(lh)))
-            for ry in range(int(ly), int(ly + lh), 15):
-                pygame.draw.line(s, (176, 162, 116), (int(sx), ry),
-                                 (int(sx + lw), ry), 3)
+            seg = self._ladder_seg(int(lw))
+            if seg is not None:
+                clip = s.get_clip()
+                s.set_clip(pygame.Rect(int(sx), int(ly), int(lw), int(lh)))
+                yy = int(ly)
+                sh = seg.get_height()
+                while yy < ly + lh:
+                    s.blit(seg, (int(sx), yy))
+                    yy += sh
+                s.set_clip(clip)
+            else:
+                pygame.draw.rect(s, (120, 108, 74), (int(sx), int(ly), 4, int(lh)))
+                pygame.draw.rect(s, (120, 108, 74),
+                                 (int(sx + lw - 4), int(ly), 4, int(lh)))
+                for ry in range(int(ly), int(ly + lh), 15):
+                    pygame.draw.line(s, (176, 162, 116), (int(sx), ry),
+                                     (int(sx + lw), ry), 3)
         # moving platforms (Mega Man dynamics)
         for m in self.movers:
             if not m.solid():
