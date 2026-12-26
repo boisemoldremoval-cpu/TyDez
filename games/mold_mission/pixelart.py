@@ -17,11 +17,11 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "pixassets")
-SCALE = 4                       # logical pixel -> PNG pixel block (output res)
-SS = 12                         # internal supersample (render res); must be a
-#                                 multiple of SCALE — curves are drawn at SS×
-#                                 then area-averaged down to SCALE× for smooth,
-#                                 anti-aliased (less blocky) edges.
+SCALE = 3                       # logical pixel -> PNG pixel block (output res)
+SS = 3                          # render resolution == output: hard-edged,
+#                                 crisp pixels (Mega Man X / SNES look — no
+#                                 anti-aliasing). Curves are drawn at SS× and
+#                                 kept crisp (nearest) rather than averaged.
 
 # ---- NES-ish palette (RGBA) ------------------------------------------------ #
 T = (0, 0, 0, 0)
@@ -133,11 +133,14 @@ def top_rim(g, light=(230, 250, 255, 255), amt=0.45):
 
 
 def save(g, name, scale=SCALE):
-    # g is the high-res (logical×SS) grid. Area-average it down to the output
-    # resolution (logical×scale) so curved/diagonal edges anti-alias smoothly.
+    # g is the render grid (logical×SS). Resample to the output resolution with
+    # NEAREST so edges stay hard/crisp (Mega Man X look). With SS == SCALE this
+    # is a 1:1 copy.
     out_w = g.shape[1] // SS * scale
     out_h = g.shape[0] // SS * scale
-    img = Image.fromarray(g, "RGBA").resize((out_w, out_h), Image.BOX)
+    img = Image.fromarray(g, "RGBA")
+    if (out_w, out_h) != (g.shape[1], g.shape[0]):
+        img = img.resize((out_w, out_h), Image.NEAREST)
     img.save(os.path.join(OUT, name + ".png"))
 
 
@@ -162,9 +165,11 @@ def leg(g, hipx, hipy, kneedx, footdx, lift=0):
     kneex, footx = hipx + kneedx, hipx + footdx
     _limb(g, hipx, hipy, kneex, knee_y, A3, A4, w=1)         # thigh
     _limb(g, kneex, knee_y, footx, foot_y - 3, A3, A4, w=1)  # shin
+    px(g, kneex - 1, knee_y, A1)                             # knee-guard highlight
     # chunky boot with a toe and a top highlight
     rect(g, footx - 2, foot_y - 3, footx + 3, foot_y, BOOT)
     rect(g, footx - 2, foot_y - 3, footx + 3, foot_y - 3, BOOTL)   # top light
+    px(g, footx - 2, foot_y - 3, A0)                               # toe-cap specular
     rect(g, footx + 3, foot_y - 1, footx + 4, foot_y, BOOT)        # toe
     px(g, footx - 2, foot_y, A4)                                    # heel shadow
 
@@ -177,15 +182,19 @@ def buster_arm(g, sx, sy, ang, firing=False, color=None):
     ey = int(sy + math.sin(a) * length)
     # upper arm (armour)
     rect(g, sx - 1, sy - 2, sx + 3, sy + 2, A2)
-    # forearm toward nozzle
+    # forearm toward nozzle (cylinder: dark belly, mid body, bright top stripe)
     steps = 10
     for i in range(steps + 1):
         x = int(sx + (ex - sx) * i / steps)
         y = int(sy + (ey - sy) * i / steps)
-        rect(g, x - 1, y - 1, x + 1, y + 1, MET if i % 2 else METd)
-    # nozzle barrel tip
+        rect(g, x - 1, y - 1, x + 1, y + 1, METd)
+        rect(g, x - 1, y - 1, x + 1, y - 1, MET)        # body
+        px(g, x, y - 1, WHITE if i % 3 == 0 else A0)    # hard top specular
+    # nozzle barrel tip (bevelled muzzle)
     rect(g, ex - 1, ey - 2, ex + 2, ey + 2, NOZ)
+    rect(g, ex - 1, ey - 2, ex + 2, ey - 2, MET)
     rect(g, ex + 1, ey - 2, ex + 2, ey + 2, METd)
+    px(g, ex + 2, ey - 2, A4)
     if firing:
         c = color or VIS
         disc(g, ex + 3, ey, 2, c)
@@ -203,8 +212,15 @@ def head(g, hx, hy, look=0):
     px(g, hx + 8, hy, A3)
     # low crest ridge down the centre (not a floating cross)
     px(g, hx + 5, hy - 1, A1); px(g, hx + 5, hy, A0)
+    # hard white specular on the dome (Mega Man X cel-shade highlight)
+    px(g, hx + 2, hy + 1, A0); px(g, hx + 3, hy, A0)
+    # forehead gem (Mega Man X hallmark) — faceted crystal
+    px(g, hx + 5, hy + 2, EYE)
+    px(g, hx + 4, hy + 3, EYE); px(g, hx + 6, hy + 3, EYE)
+    px(g, hx + 5, hy + 3, CORE); px(g, hx + 5, hy + 2, WHITE)
     # brim lip shadow over the eyes
-    rect(g, hx + 2, hy + 4, hx + 9, hy + 4, A4)
+    rect(g, hx + 2, hy + 4, hx + 4, hy + 4, A4)
+    rect(g, hx + 7, hy + 4, hx + 9, hy + 4, A4)
     # side ear-pod with a status light
     rect(g, hx - 1, hy + 3, hx, hy + 5, A3)
     px(g, hx - 1, hy + 4, EYE); px(g, hx, hy + 4, A0)
@@ -232,15 +248,24 @@ def torso(g, tx, ty, lean=0):
     rect(g, tx + 1, ty + 1, tx + 7, ty + 2, A1)      # upper-chest highlight
     rect(g, tx + 8, ty + 2, tx + 9, ty + 9, A3)      # right-side shadow
     rect(g, tx, ty + 7, tx + 9, ty + 7, A3)          # belly shade
-    # rounded shoulder pads for a stronger silhouette
+    # armour panel seams (Mega Man X plating)
+    px(g, tx + 1, ty + 4, A3); px(g, tx + 1, ty + 5, A3)
+    px(g, tx + 7, ty + 4, A3); px(g, tx + 7, ty + 5, A3)
+    # rounded shoulder pads with hard specular caps
     disc(g, tx + 1, ty + 1, 2, A2); disc(g, tx + 1, ty, 1, A1)
+    px(g, tx, ty, A0)                                # left pad specular
     disc(g, tx + 8, ty + 1, 2, A2); px(g, tx + 9, ty + 1, A3)
+    px(g, tx + 7, ty, A0)                            # right pad specular
     # collar / neck seal
     rect(g, tx + 3, ty, tx + 6, ty, A3)
-    # chest reactor core (ringed glowing light)
-    disc(g, tx + 4, ty + 4, 2, A4)
-    disc(g, tx + 4, ty + 4, 1, CORE)
-    px(g, tx + 4, ty + 4, WHITE); px(g, tx + 3, ty + 3, A0)
+    # chest gem — faceted diamond core (Mega Man X hallmark)
+    px(g, tx + 4, ty + 2, A4)                         # top facet frame
+    px(g, tx + 3, ty + 3, A4); px(g, tx + 5, ty + 3, A4)
+    px(g, tx + 4, ty + 3, CORE)
+    px(g, tx + 3, ty + 4, CORE); px(g, tx + 5, ty + 4, CORE)
+    px(g, tx + 4, ty + 4, WHITE)                      # core glint
+    px(g, tx + 4, ty + 5, A4)                         # bottom facet
+    px(g, tx + 4, ty + 2, A0)
     # utility belt with buckle
     rect(g, tx, ty + 8, tx + 9, ty + 9, A4)
     px(g, tx + 4, ty + 8, YEL); px(g, tx + 5, ty + 8, YEL)
