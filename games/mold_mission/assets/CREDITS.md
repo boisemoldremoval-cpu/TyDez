@@ -27,3 +27,11 @@ All other character, boss and environment art in assets/ is the project's own.
   mirrored on OpenGameArt — https://opengameart.org/content/platformer-art-more-animations-and-enemies
 - License: CC0 1.0 (Kenney's assets are public domain; credit optional).
 - Flat-vector enemies: idle + 2-frame walk + hit, on the shared machinery.
+
+## Full character rebuild (hero + all enemies) — Kenney CC0
+- The player (TyGuy) and all ~30 enemy kinds are now skinned from Kenney's CC0
+  platformer character + enemy art (via the pack mirrored on OpenGameArt).
+- Player: Kenney "alienGreen" mapped across every movement state.
+- Enemies: Kenney Enemy sprites (slime/bee/bat/fly/frog/ghost/spider/snake/
+  worm/snail/mouse/fish/grassBlock/spinner/barnacle/piranha) mapped thematically.
+- License: CC0 1.0 (Kenney.nl, public domain; credit optional).
