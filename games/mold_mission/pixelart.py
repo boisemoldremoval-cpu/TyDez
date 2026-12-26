@@ -17,11 +17,11 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "pixassets")
-SCALE = 3                       # logical pixel -> PNG pixel block (output res)
-SS = 3                          # render resolution == output: hard-edged,
-#                                 crisp pixels (Mega Man X / SNES look — no
-#                                 anti-aliasing). Curves are drawn at SS× and
-#                                 kept crisp (nearest) rather than averaged.
+SCALE = 4                       # logical pixel -> PNG pixel block (output res)
+SS = 8                          # render at 8x then downsample to 4x: edges and
+#                                 curves anti-alias into smooth, soft shading —
+#                                 the modern 2.5D Mega Man 11 look (a rendered
+#                                 cel-shaded style, not raw pixel art).
 
 # ---- NES-ish palette (RGBA) ------------------------------------------------ #
 T = (0, 0, 0, 0)
@@ -89,11 +89,12 @@ def disc(g, cx, cy, r, c):
     g[y0:y1, x0:x1][mask] = c
 
 
-def outline(g, col=OUT_):
-    """Dark silhouette outline ~1 logical px thick (dilate the alpha by SS)."""
+def outline(g, col=OUT_, width=1.35):
+    """Bold dark silhouette outline (~1.35 logical px) — the thick cartoon edge
+    of modern Mega Man. Dilates the alpha by width×SS."""
     op = g[:, :, 3] > 0
     cur = op.copy()
-    for _ in range(SS):
+    for _ in range(max(1, int(round(SS * width)))):
         nxt = cur.copy()
         nxt[1:, :] |= cur[:-1, :]; nxt[:-1, :] |= cur[1:, :]
         nxt[:, 1:] |= cur[:, :-1]; nxt[:, :-1] |= cur[:, 1:]
@@ -133,14 +134,23 @@ def top_rim(g, light=(230, 250, 255, 255), amt=0.45):
 
 
 def save(g, name, scale=SCALE):
-    # g is the render grid (logical×SS). Resample to the output resolution with
-    # NEAREST so edges stay hard/crisp (Mega Man X look). With SS == SCALE this
-    # is a 1:1 copy.
+    # g is the render grid (logical×SS). Downsample to the output resolution
+    # with a smooth box filter so edges/curves anti-alias (the rendered,
+    # cel-shaded Mega Man 11 look rather than hard pixels).
+    from PIL import ImageEnhance
     out_w = g.shape[1] // SS * scale
     out_h = g.shape[0] // SS * scale
     img = Image.fromarray(g, "RGBA")
     if (out_w, out_h) != (g.shape[1], g.shape[0]):
-        img = img.resize((out_w, out_h), Image.NEAREST)
+        img = img.resize((out_w, out_h), Image.BOX)
+    # modern Mega Man 11 pop: richer colour + a touch more contrast, without
+    # disturbing the alpha edge
+    r, gg, b, al = img.split()
+    rgb = Image.merge("RGB", (r, gg, b))
+    rgb = ImageEnhance.Color(rgb).enhance(1.16)
+    rgb = ImageEnhance.Contrast(rgb).enhance(1.07)
+    r, gg, b = rgb.split()
+    img = Image.merge("RGBA", (r, gg, b, al))
     img.save(os.path.join(OUT, name + ".png"))
 
 

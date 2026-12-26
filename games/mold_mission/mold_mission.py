@@ -324,9 +324,9 @@ class AssetPack:
         self.imgs = {}
         self._scaled = {}
         self.folder = folder
-        # The pixel art is crisp, hard-edged (Mega Man X / SNES style), so it
-        # scales with nearest-neighbour to keep the pixels sharp.
-        self.nearest = os.path.basename(folder).startswith("pix")
+        # The art is rendered in a smooth, anti-aliased modern style (Mega Man
+        # 11), so it scales with smoothscale to keep edges clean, not blocky.
+        self.nearest = False
         for name in ASSET_NAMES:
             # base sprite + optional state variants (enemy/boss animations):
             # <name>_run / _hurt / _attack drop in and animate automatically
