@@ -227,6 +227,10 @@ BOSS_WEAKNESS = {
     4: "uvcannon",    # Crawlor       — the piercing beam skewers the spider
     5: "disinfect",   # Moldius Prime — the original purifier cleanses the core
 }
+BOSS_NAMES = {1: "SLUDGE KING", 2: "SHOWER BEAST", 3: "SPORE QUEEN",
+              4: "CRAWLOR", 5: "MOLDIUS PRIME"}
+WEAPON_SHORT = {"disinfect": "DISINFECT", "uvcannon": "UV CANNON",
+                "fogger": "FOGGER", "sealant": "SEALANT", "grenade": "GRENADE"}
 
 
 def overlap(ax, ay, aw, ah, bx, by, bw, bh):
@@ -3864,6 +3868,7 @@ class Game:
         self.mission = 1
         self.unlocked = 1        # highest mission unlocked
         self.cleared = set()     # missions beaten at least once (full reward)
+        self.weak_known = set()  # bosses whose weakness the player has discovered
         self.reset()
         self.state = STATE_MENU
 
@@ -4444,6 +4449,7 @@ class Game:
                         if p.weapon and p.weapon == BOSS_WEAKNESS.get(self.mission):
                             dmg *= 2
                             self.boss_weak_hint = 1.1       # surface the WEAKNESS cue
+                            self.weak_known.add(self.mission)
                             self.parts.spark(sh.x, sh.y, (255, 240, 150), 10, 300)
                         self.parts.spark(sh.x, sh.y, sh.color or C_SHOT, 6, 200)
                         if self.boss.weak_open > 0 and overlap(*sh.rect(), *self.boss.weak_rect()):
@@ -4762,6 +4768,7 @@ class Game:
                 if self.player.weapon == BOSS_WEAKNESS.get(self.mission):
                     dmg *= 2
                     self.boss_weak_hint = 1.1
+                    self.weak_known.add(self.mission)
                 if self.boss.hurt(dmg, self.parts):
                     self._boss_defeated()
 
@@ -4879,6 +4886,35 @@ class Game:
                     pygame.draw.rect(s, (24, 44, 42),
                                      (WIDTH // 2 - 330, y - 15, 660, 32), border_radius=8)
                 self._center(self.small if i else self.mid, txt, y, col)
+            # ---- BOSS INTEL: Mega Man weakness tracker (revealed as discovered) ----
+            self._center(self.tiny, "BOSS INTEL  —  a boss takes 2x damage from its "
+                         "weakness, and that weapon is found in its own stage", 398, C_DIM)
+            cw, gap, yq = 174, 8, 408
+            x0 = (WIDTH - (5 * cw + 4 * gap)) // 2
+            for m in range(1, 6):
+                cxs = x0 + (m - 1) * (cw + gap)
+                sel = (m == self.mission)
+                locked = m > self.unlocked
+                orrect(s, (cxs, yq, cw, 66),
+                       (30, 52, 48) if sel else (18, 28, 28), radius=7)
+                pygame.draw.rect(s, (96, 178, 146) if sel else (48, 78, 72),
+                                 (cxs, yq, cw, 66), width=2, border_radius=7)
+                self._t(self.tiny, f"M{m}", (cxs + 8, yq + 7),
+                        C_COIN if sel else C_DIM)
+                self._t(self.tiny, BOSS_NAMES[m] if not locked else "— LOCKED —",
+                        (cxs + 32, yq + 7), C_TEXT if not locked else C_DIM)
+                revealed = (m in self.weak_known) or (m in self.cleared)
+                if locked:
+                    self._t(self.tiny, "intel classified", (cxs + 12, yq + 38), C_DIM)
+                elif revealed:
+                    wid = BOSS_WEAKNESS[m]
+                    wc = tuple(WEAPONS[wid]["color"])
+                    fcircle(s, cxs + 18, yq + 46, 6, wc)
+                    self._t(self.tiny, "WEAK: " + WEAPON_SHORT[wid],
+                            (cxs + 30, yq + 38), wc)
+                else:
+                    self._t(self.tiny, "WEAK: ??? (find it)", (cxs + 12, yq + 38),
+                            (150, 150, 162))
             self._center(self.small, "↑/↓ select   ◀ ▶ change mission   Enter: deploy / buy",
                          HEIGHT - 102, C_DIM)
             self._center(self.small,
